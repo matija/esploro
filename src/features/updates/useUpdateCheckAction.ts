@@ -5,12 +5,12 @@ import { useUpdateChecker } from "./useUpdateChecker";
 import type { UpdateInfo } from "./api";
 
 /** Outcome of the most recent manual check. */
-export type UpdateCheckResult =
+type UpdateCheckResult =
   | { status: "update-available"; info: UpdateInfo }
   | { status: "up-to-date"; version: string }
   | { status: "error"; message: string };
 
-export interface UpdateCheckAction {
+interface UpdateCheckAction {
   /** True while a manually triggered check is in flight. */
   checking: boolean;
   /** Null until the user has triggered at least one check this session. */

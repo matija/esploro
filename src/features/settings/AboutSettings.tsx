@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ExternalLink } from "lucide-react";
-import appIconUrl from "../../assets/app-icon.png";
+import appIconUrl from "../../../src-tauri/icons/128x128.png";
 import { licenseApi, LICENSE_STATUS_KEY } from "../license/api";
 import { useUpdateChecker } from "../updates/useUpdateChecker";
 import { useUpdateCheckAction } from "../updates/useUpdateCheckAction";

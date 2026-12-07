@@ -10,7 +10,7 @@
     "release:website": "node build/release-website.mjs",
     "preinstall": "node tools/check-dep-cooldown.mjs --npm",
     "deps:check": "node tools/check-dep-cooldown.mjs",
-    "deps:unused": "npx --yes knip@5.46.0 --dependencies",
+    "deps:unused": "npx --yes knip@5.88.1 --dependencies",
     "dev": "vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",

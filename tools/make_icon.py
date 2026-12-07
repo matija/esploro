@@ -1,10 +1,8 @@
 #!/usr/bin/env python3
 """Generate Esploro app icons from the Phosphor binoculars SVG path."""
 
-import os
 import shutil
 import struct
-import zlib
 import subprocess
 from pathlib import Path
 
@@ -115,17 +113,11 @@ def svg_to_png_bytes(svg_str: str, size: int) -> bytes:
     """Rasterise SVG → PNG, supersampled and downscaled with LANCZOS for crisp edges."""
     hi_res = size * SUPERSAMPLE
     raw = cairosvg.svg2png(bytestring=svg_str.encode(), output_width=hi_res, output_height=hi_res)
-    if SUPERSAMPLE == 1:
-        return raw
     img = Image.open(io.BytesIO(raw)).convert("RGBA")
     img = img.resize((size, size), Image.LANCZOS)
     out = io.BytesIO()
     img.save(out, format="PNG", optimize=True)
     return out.getvalue()
-
-
-def png_bytes_to_pil(data: bytes) -> "Image.Image":
-    return Image.open(io.BytesIO(data))
 
 
 def write_png(path: Path, size: int) -> None:
@@ -213,10 +205,8 @@ def make_ico(path: Path) -> None:
 
 
 def main():
-    root_dir = Path(__file__).parent.parent
     icons_dir = Path(__file__).parent.parent / "src-tauri" / "icons"
     icons_dir.mkdir(exist_ok=True)
-    assets_dir = root_dir / "src" / "assets"
 
     print("Generating Esploro icon assets...")
 
@@ -224,7 +214,6 @@ def main():
     write_png(icons_dir / "128x128.png", 128)
     write_png(icons_dir / "128x128@2x.png", 256)
     write_png(icons_dir / "icon.png", 1024)
-    write_png(assets_dir / "app-icon.png", 128)
 
     make_icns(icons_dir)
     make_ico(icons_dir / "icon.ico")

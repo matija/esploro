@@ -1,14 +1,6 @@
 import { commands } from "../../lib/bindings";
-import { normalizeError } from "../../lib/ipc";
+import { normalizeCommandError } from "../../lib/ipc";
 import type { ConnectionInput, ConnectionProfile } from './types';
-
-async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
-  try {
-    return await promise;
-  } catch (raw) {
-    throw normalizeError(raw);
-  }
-}
 
 export const connectionsApi = {
   list: (): Promise<ConnectionProfile[]> =>
@@ -33,7 +25,7 @@ export const connectionsApi = {
     normalizeCommandError(commands.disconnect(sessionId)).then(() => undefined),
 };
 
-export type ParsedConnectionUrl = Partial<ConnectionInput> & {
+type ParsedConnectionUrl = Partial<ConnectionInput> & {
   password?: string;
 };
 

@@ -1,5 +1,5 @@
 import { commands } from "../../lib/bindings";
-import { normalizeError } from "../../lib/ipc";
+import { normalizeCommandError } from "../../lib/ipc";
 import type {
   DeleteRowResult,
   DeleteRowsRequest,
@@ -10,14 +10,6 @@ import type {
   TableQueryResult,
   UpdateRowsRequest,
 } from "./types";
-
-async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
-  try {
-    return await promise;
-  } catch (raw) {
-    throw normalizeError(raw);
-  }
-}
 
 // Tauri's IPC doesn't natively support AbortSignal, so a stale in-flight call
 // keeps running on the Rust side. What we *can* do on the client is stop the

@@ -2,7 +2,8 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { settingsApi, type McpActivity } from "./api";
+import type { Activity } from "../../lib/bindings";
+import { settingsApi } from "./api";
 import { McpActivitySettings } from "./McpActivitySettings";
 import { NAV_ITEMS, TITLE_TO_SECTION } from "./settingsNav";
 
@@ -11,7 +12,7 @@ vi.mock("./api", () => ({ settingsApi: { getMcpHistoryDegraded: vi.fn(), retryMc
 
 let update: () => void;
 const unlisten = vi.fn();
-function entry(id: string, extra: Partial<McpActivity> = {}): McpActivity {
+function entry(id: string, extra: Partial<Activity> = {}): Activity {
   return { id, startedAt: `2026-01-01T00:00:${id.padStart(2, "0")}Z`, profileId: "profile-id", profileLabel: "Production", sql: `SELECT '${id}'`, status: "succeeded", durationMs: 42, returnedRowCount: 0, truncated: false, error: null, ...extra };
 }
 function mount() {
@@ -22,7 +23,7 @@ beforeEach(() => {
   vi.mocked(settingsApi.getMcpHistoryDegraded).mockResolvedValue(false);
   vi.mocked(settingsApi.retryMcpHistory).mockResolvedValue(null);
   vi.mocked(settingsApi.getMcpHistory).mockResolvedValue([]);
-  vi.mocked(settingsApi.clearMcpHistory).mockResolvedValue();
+  vi.mocked(settingsApi.clearMcpHistory).mockResolvedValue(null);
   vi.mocked(listen).mockImplementation(async (_name, callback) => {
     update = () => callback({ event: "mcp-activity-changed", id: 1, payload: [] });
     return unlisten;

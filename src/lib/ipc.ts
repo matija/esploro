@@ -1,21 +1,7 @@
-/**
- * The structured error shape returned by every Rust command (`AppError`,
- * serialized as `{ kind, message, code, position }`). The backend is the source
- * of truth; see `src-tauri/src/error.rs`.
- */
-export type AppErrorKind =
-  | "SessionNotFound"
-  | "Connection"
-  | "Sql"
-  | "Validation"
-  | "License"
-  | "Io"
-  | "Internal";
-
 /** A normalized command error: a real `Error` (so `.message` keeps working in
  *  existing `catch` sites) that also carries the structured `kind`/`code`. */
 class IpcError extends Error {
-  kind: AppErrorKind | string;
+  kind: string;
   code: string | null;
   position: number | null;
 
@@ -50,6 +36,14 @@ export function normalizeError(raw: unknown): Error {
   }
   if (raw instanceof Error) return raw;
   return new Error(typeof raw === "string" ? raw : String(raw));
+}
+
+export async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
+  try {
+    return await promise;
+  } catch (raw) {
+    throw normalizeError(raw);
+  }
 }
 
 /** True when the error is `AppError::SessionNotFound`. */

@@ -1,5 +1,5 @@
 import { commands } from "../../lib/bindings";
-import { normalizeError } from "../../lib/ipc";
+import { normalizeCommandError } from "../../lib/ipc";
 import type {
   AlterRoleRequest,
   CreateRoleRequest,
@@ -8,14 +8,6 @@ import type {
   SchemaPrivilegeOp,
   TablePrivilegeOp,
 } from './types';
-
-async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
-  try {
-    return await promise;
-  } catch (raw) {
-    throw normalizeError(raw);
-  }
-}
 
 export const rolesApi = {
   listRoles: (sessionId: string) =>

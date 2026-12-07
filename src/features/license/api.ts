@@ -1,16 +1,8 @@
 import { commands } from "../../lib/bindings";
-import { normalizeError } from "../../lib/ipc";
+import { normalizeCommandError } from "../../lib/ipc";
 import type { LicenseStatus } from './types';
 
 export const LICENSE_STATUS_KEY = ['license-status'] as const;
-
-async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
-  try {
-    return await promise;
-  } catch (raw) {
-    throw normalizeError(raw);
-  }
-}
 
 export const licenseApi = {
   getStatus: (): Promise<LicenseStatus> =>

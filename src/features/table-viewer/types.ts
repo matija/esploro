@@ -101,7 +101,7 @@ export function editableKind(udt: string, driver: "postgres" | "mysql"): Editabl
 
 
 
-export type TypeFamily = "text" | "numeric" | "date" | "boolean" | "json" | "other";
+type TypeFamily = "text" | "numeric" | "date" | "boolean" | "json" | "other";
 
 export const OP_LABELS: Record<FilterOperator, string> = {
   Eq: "=",

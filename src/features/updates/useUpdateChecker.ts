@@ -5,7 +5,7 @@ const UPDATE_CHECK_KEY = ["update-check"] as const;
 
 const SIX_HOURS = 6 * 60 * 60 * 1000;
 
-export interface UpdateCheckerState {
+interface UpdateCheckerState {
   /** Non-null ⇒ a newer version is available ⇒ show the indicator. */
   updateInfo: UpdateInfo | null;
   checking: boolean;

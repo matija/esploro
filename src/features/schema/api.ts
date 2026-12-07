@@ -1,14 +1,6 @@
 import { commands } from "../../lib/bindings";
-import { normalizeError } from "../../lib/ipc";
+import { normalizeCommandError } from "../../lib/ipc";
 import type { ColumnDef, SchemaObjects } from './types';
-
-async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
-  try {
-    return await promise;
-  } catch (raw) {
-    throw normalizeError(raw);
-  }
-}
 
 export const schemaApi = {
   listSchemas: (sessionId: string, database: string): Promise<string[]> =>

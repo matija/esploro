@@ -1,14 +1,6 @@
 import { commands } from "../../lib/bindings";
-import { normalizeError } from "../../lib/ipc";
+import { normalizeCommandError } from "../../lib/ipc";
 import type { QueryResult, SavedQuery } from "./types";
-
-async function normalizeCommandError<T>(promise: Promise<T>): Promise<T> {
-  try {
-    return await promise;
-  } catch (raw) {
-    throw normalizeError(raw);
-  }
-}
 
 export const queryEditorApi = {
   executeSql(sessionId: string, sql: string): Promise<QueryResult[]> {

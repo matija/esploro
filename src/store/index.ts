@@ -15,7 +15,7 @@ import {
 } from "../features/settings/preferences";
 import { settingsApi } from "../features/settings/api";
 
-export type TabType = "welcome" | "table" | "query" | "settings" | "role" | "schema";
+type TabType = "welcome" | "table" | "query" | "settings" | "role" | "schema";
 
 export interface RecentObject {
   type: "table" | "view" | "query";
@@ -52,7 +52,7 @@ function trimExpandedNodes(nodes: Record<string, true>): Record<string, true> {
   return trimmed;
 }
 
-export interface LastAction {
+interface LastAction {
   label: string;
   durationMs: number;
   rowCount?: number;
@@ -95,15 +95,13 @@ export interface Tab {
   isError?: boolean;
 }
 
-export type Theme = UiTheme;
-
 interface AppState {
   // UI — persisted
   sidebarWidth: number;
   setSidebarWidth: (width: number) => void;
-  theme: Theme;
-  setTheme: (theme: Theme) => void;
-  hydrateTheme: (theme: Theme) => void;
+  theme: UiTheme;
+  setTheme: (theme: UiTheme) => void;
+  hydrateTheme: (theme: UiTheme) => void;
 
   // Editor config — hydrated from Tauri prefs, not persisted in Zustand
   editorTabSize: EditorTabSize;

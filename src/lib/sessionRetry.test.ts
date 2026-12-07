@@ -26,7 +26,7 @@ beforeEach(async () => {
   connect.mockReset();
   ({ withSessionRetry } = await import("./sessionRetry"));
   ({ useAppStore } = await import("../store"));
-  ({ normalizeError } = await import("./ipc"));
+  normalizeError = (await import("./ipc")).normalizeError;
 });
 
 afterEach(() => {

@@ -9,7 +9,7 @@ export type SettingsSection =
   | "advanced"
   | "about";
 
-export interface NavItem {
+interface NavItem {
   id: SettingsSection;
   label: string;
 }

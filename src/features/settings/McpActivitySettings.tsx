@@ -2,11 +2,12 @@ import { SettingsSection } from "./SettingsSection";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
-import { settingsApi, type McpActivity } from "./api";
+import type { Activity } from "../../lib/bindings";
+import { settingsApi } from "./api";
 
 const queryKey = ["mcp-history"];
 
-function status(entry: McpActivity) {
+function status(entry: Activity) {
   if (entry.status === "succeeded") return "Success";
   if (entry.status === "failed") {
     if (entry.error?.kind === "Validation") return "Rejected";

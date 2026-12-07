@@ -113,13 +113,8 @@ packages imported in source but not declared (relied on only via transitive
 hoisting, which is fragile). A clean run prints nothing and exits 0; that is the
 baseline to keep.
 
-**Load-bearing exceptions** live in `knip.jsonc` under `ignoreDependencies`,
-each with a one-line reason. These are packages that are genuinely used but
-invisible to static import analysis, so knip would otherwise flag them as unused.
-Currently the only entry is `tailwindcss` (pulled in via `@import "tailwindcss"`
-in `src/styles/index.css` and the `@tailwindcss/vite` plugin, neither an
-`import` knip traces). Add to this list — with a reason — only when a flagged
-package is confirmed load-bearing, never to silence a genuinely dead one.
+`knip.jsonc` lists the MCP test client as an entry point because a shell script
+starts it. Keep a dependency only if you can identify its caller.
 
 **Why npx, not an installed devDependency.** Installing knip adds ~50 transitive
 packages to `package-lock.json` — the surface this very workstream prunes — and

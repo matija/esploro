@@ -1,11 +1,6 @@
 import type { ColumnDef } from "../../lib/bindings";
 
-export type {
-  ColumnDef,
-  FunctionSummary,
-  SchemaObjects,
-  TableSummary,
-} from "../../lib/bindings";
+export type { ColumnDef, SchemaObjects } from "../../lib/bindings";
 
 export type GroupLabel = 'Tables' | 'Views' | 'Sequences' | 'Functions';
 
