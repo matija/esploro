@@ -51,8 +51,7 @@ want a newer version you perform these steps by hand.
 ### cargo
 
 1. **Edit the manifest.** Set the new exact version (`=x.y.z`) in
-   `src-tauri/Cargo.toml` or `tools/keygen/Cargo.toml`. Direct crates are pinned
-   exactly; transitive crates are governed by `Cargo.lock`.
+   `src-tauri/Cargo.toml`. `Cargo.lock` pins the indirect dependencies.
 2. **Refresh the lockfile.** Run `cargo update -p <crate> --precise <version>`
    (or `cargo check` to let the resolver update `Cargo.lock`). Commit the
    resulting `Cargo.lock` change.
@@ -142,17 +141,3 @@ audit is a manual cross-check: every crate declared in a `Cargo.toml`
 source, referenced by its underscore name (e.g. `tokio-postgres` →
 `tokio_postgres`). The proof a crate is live is a source reference plus a green
 `cargo check --workspace --locked`.
-
-Audit as of 2026-06-03 — every direct crate is referenced; nothing is unused:
-
-- **`src-tauri`** (`lib.rs` + `commands/*` + `build.rs`): `tauri`, `serde`,
-  `serde_json`, `uuid`, `tokio`, `tokio-postgres`, `deadpool-postgres`,
-  `mysql_async`, `keyring`, `chrono`, `tauri-plugin-updater` (`commands/updater.rs`,
-  `lib.rs`), `tauri-plugin-process` (`lib.rs`), `tauri-build` (build-dep,
-  `build.rs`).
-- **`tools/keygen`** (`src/main.rs`): `hmac`, `sha2`, `base64`, `serde`,
-  `serde_json`, `uuid`, `clap`, `chrono`.
-
-No crate is "looks unused but is load-bearing" — every one is plainly referenced,
-so there is no exceptions list to keep for cargo. Re-run the cross-check after any
-crate removal and confirm `cargo check --workspace --locked` stays green.
