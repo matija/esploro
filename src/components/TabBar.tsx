@@ -4,6 +4,7 @@ import { X, Loader2, Database, Terminal, Settings, AlertCircle, User, Layers } f
 import { useAppStore, type Tab } from "../store";
 import { cn, truncateSmart } from "../lib/utils";
 import { useConfirm } from "./ConfirmDialog";
+import { useMenuDismiss } from "../lib/useMenuDismiss";
 
 type ContextMenuState = { tab: Tab; x: number; y: number };
 
@@ -38,18 +39,7 @@ function TabContextMenu({
   const { closeTab, closeOtherTabs, closeTabsToRight } = useAppStore();
   const confirm = useConfirm();
 
-  useEffect(() => {
-    const onDown = () => onClose();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onClose();
-    };
-    window.addEventListener("mousedown", onDown);
-    window.addEventListener("keydown", onKey);
-    return () => {
-      window.removeEventListener("mousedown", onDown);
-      window.removeEventListener("keydown", onKey);
-    };
-  }, [onClose]);
+  useMenuDismiss(onClose);
 
   const { tab } = menu;
   const tabIdx = tabs.findIndex((t) => t.id === tab.id);

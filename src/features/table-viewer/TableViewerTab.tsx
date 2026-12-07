@@ -47,7 +47,8 @@ import { ColumnHeaderCell } from "./ColumnHeaderCell";
 import { RefreshButton } from "./RefreshButton";
 import { SkeletonGrid } from "./SkeletonGrid";
 import { TableViewerFooter } from "./TableViewerFooter";
-import { TablePrivilegesTab, PrivApplyResultSummary } from "./TablePrivilegesTab";
+import { TablePrivilegesTab } from "./TablePrivilegesTab";
+import { ApplyResultSummary } from "../roles/ApplyResultSummary";
 import { ColumnFilterPopover, type FilterEntry } from "./ColumnFilterPopover";
 import { JsonArrayEditor } from "./JsonArrayEditor";
 
@@ -2269,7 +2270,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
 
       {/* Delete row partial-failure summary */}
       {deleteResults && (
-        <PrivApplyResultSummary results={deleteResults} onClose={() => setDeleteResults(null)} />
+        <ApplyResultSummary results={deleteResults} onClose={() => setDeleteResults(null)} />
       )}
 
       {/* Header context menu */}

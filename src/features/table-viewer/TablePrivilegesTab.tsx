@@ -1,62 +1,15 @@
 import { useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, CheckSquare, Square, User, X } from "lucide-react";
+import { Plus, CheckSquare, Square, User } from "lucide-react";
 import { useToast } from "../../components/Toast";
 import { rolesApi } from "../roles/api";
 import type { TablePrivilegeOp } from "../roles/types";
 import { cn } from "../../lib/utils";
-
-const TABLE_GRANT_PRIVILEGES = ["SELECT", "INSERT", "UPDATE", "DELETE", "REFERENCES", "TRIGGER"] as const;
+import { ApplyResultSummary } from "../roles/ApplyResultSummary";
+import { TABLE_PRIVILEGES } from "../roles/privileges";
 
 function tablePrivOpKey(grantee: string, priv: string) {
   return `${grantee}:${priv}`;
-}
-
-export function PrivApplyResultSummary({
-  results,
-  onClose,
-}: {
-  results: { sql: string; error: string | null }[];
-  onClose: () => void;
-}) {
-  const succeeded = results.filter((r) => !r.error).length;
-  const failed = results.filter((r) => r.error).length;
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center">
-      <button
-        type="button"
-        aria-label="Close"
-        className="absolute inset-0 bg-black/40 border-0 p-0 cursor-default"
-        onClick={onClose}
-      />
-      <div className="relative z-10 bg-raised rounded-[var(--radius-popover)] border border-separator shadow-[var(--shadow-popover)] p-5 w-[480px] max-h-[60vh] flex flex-col gap-3">
-        <div className="flex items-center justify-between">
-          <span className="text-[13px] font-semibold text-label">
-            {succeeded} succeeded{failed > 0 ? `, ${failed} failed` : ""}
-          </span>
-          <button type="button" onClick={onClose} className="text-tertiary hover:text-label transition-colors">
-            <X size={14} />
-          </button>
-        </div>
-        <div className="overflow-y-auto flex-1 space-y-1.5">
-          {results.map((r) => (
-            <div
-              key={r.sql}
-              className={cn(
-                "rounded p-2 text-[12px] font-mono",
-                r.error ? "bg-query-failed/10 text-query-failed" : "bg-success/10 text-success",
-              )}
-            >
-              <div className="truncate">{r.sql}</div>
-              {r.error && (
-                <div className="mt-0.5 text-[11px] opacity-80 whitespace-pre-wrap">{r.error}</div>
-              )}
-            </div>
-          ))}
-        </div>
-      </div>
-    </div>
-  );
 }
 
 export function TablePrivilegesTab({
@@ -249,7 +202,7 @@ export function TablePrivilegesTab({
             <thead>
               <tr className="border-b border-separator">
                 <th className="text-left py-1 pr-4 text-tertiary font-medium">Grantee</th>
-                {TABLE_GRANT_PRIVILEGES.map((p) => (
+                {TABLE_PRIVILEGES.map((p) => (
                   <th key={p} className="text-center py-1 px-1 text-tertiary font-medium text-[11px] w-14">
                     {p}
                   </th>
@@ -265,7 +218,7 @@ export function TablePrivilegesTab({
                       <span className="text-label font-mono">{grantee}</span>
                     </div>
                   </td>
-                  {TABLE_GRANT_PRIVILEGES.map((priv) => {
+                  {TABLE_PRIVILEGES.map((priv) => {
                     const checked = hasPrivilege(grantee, priv);
                     const pending = pendingOps.has(tablePrivOpKey(grantee, priv));
                     return (
@@ -315,7 +268,7 @@ export function TablePrivilegesTab({
       )}
 
       {applyResults && (
-        <PrivApplyResultSummary results={applyResults} onClose={() => setApplyResults(null)} />
+        <ApplyResultSummary results={applyResults} onClose={() => setApplyResults(null)} />
       )}
     </div>
   );
