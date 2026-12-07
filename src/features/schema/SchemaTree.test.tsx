@@ -1,3 +1,4 @@
+import { deferred } from "../../test/deferred";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor, within } from "@testing-library/react";
@@ -92,17 +93,6 @@ const PROFILE = {
 } as ConnectionProfile;
 
 // ─── Harness ─────────────────────────────────────────────────────────────────
-
-/** A promise the test resolves by hand, to hold a level in its loading state. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function renderWithProviders(ui: ReactNode) {
   const queryClient = new QueryClient({

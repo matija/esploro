@@ -1,3 +1,4 @@
+import { deferred } from "../../test/deferred";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -54,21 +55,7 @@ vi.mock("./SqlEditor", () => ({
   ),
 }));
 
-// The virtualizer measures a scroll container jsdom never lays out, so it would
-// yield zero rows. Rendering every row keeps the assertions about the grid.
-vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count, estimateSize }: { count: number; estimateSize: () => number }) => ({
-    getTotalSize: () => count * estimateSize(),
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, index) => ({
-        index,
-        key: index,
-        start: index * estimateSize(),
-        size: estimateSize(),
-      })),
-    scrollToIndex: () => {},
-  }),
-}));
+vi.mock("@tanstack/react-virtual", () => import("../../test/fakeVirtualizer"));
 
 // ─── Fixture ─────────────────────────────────────────────────────────────────
 
@@ -120,17 +107,6 @@ const PROFILE = {
 } as ConnectionProfile;
 
 // ─── Harness ─────────────────────────────────────────────────────────────────
-
-/** A promise the test resolves by hand, to hold a run in flight. */
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
 
 function renderWithProviders(ui: ReactNode) {
   const queryClient = new QueryClient({

@@ -1,4 +1,4 @@
-import { useEffect, useImperativeHandle, useRef, useState, type ReactNode, type Ref } from "react";
+import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -46,53 +46,11 @@ vi.mock("./api", () => ({
   },
 }));
 
-// The WHERE bar is CodeMirror, which needs layout jsdom doesn't do. None of
-// these tests touch it; the stub just keeps the tab renderable.
-vi.mock("../query-editor/MiniSqlEditor", () => ({
-  MiniSqlEditor: ({
-    value,
-    onChange,
-    onApply,
-    ref,
-  }: {
-    value: string;
-    onChange: (v: string) => void;
-    onApply: (v: string) => void;
-    ref?: Ref<{ apply: () => void; getNormalizedValue: () => string }>;
-  }) => {
-    const [text, setText] = useState(value);
-    const textRef = useRef(text);
-    textRef.current = text;
-    useEffect(() => { setText(value); }, [value]);
-    useImperativeHandle(ref, () => ({
-      apply: () => onApply(textRef.current),
-      getNormalizedValue: () => textRef.current.trim(),
-    }), [onApply]);
-    return (
-      <textarea
-        aria-label="WHERE clause"
-        value={text}
-        onChange={(e) => { setText(e.target.value); onChange(e.target.value); }}
-      />
-    );
-  },
+vi.mock("../query-editor/MiniSqlEditor", async () => ({
+  MiniSqlEditor: (await import("../../test/fakeMiniSqlEditor")).fakeMiniSqlEditor(),
 }));
 
-// The virtualizer measures a scroll container jsdom never lays out, so it would
-// yield zero rows. Rendering every row keeps the assertions about the grid.
-vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: ({ count, estimateSize }: { count: number; estimateSize: () => number }) => ({
-    getTotalSize: () => count * estimateSize(),
-    getVirtualItems: () =>
-      Array.from({ length: count }, (_, index) => ({
-        index,
-        key: index,
-        start: index * estimateSize(),
-        size: estimateSize(),
-      })),
-    scrollToIndex: () => {},
-  }),
-}));
+vi.mock("@tanstack/react-virtual", () => import("../../test/fakeVirtualizer"));
 
 // ─── Fixture ─────────────────────────────────────────────────────────────────
 

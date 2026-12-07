@@ -1,3 +1,4 @@
+import { deferred } from "../test/deferred";
 // `withSessionRetry` keeps module-level dedup state (in-flight reconnects and
 // the "already toasted" set), so every test re-imports the module — and the
 // store alongside it — to start from a clean slate.
@@ -35,16 +36,6 @@ afterEach(() => {
 
 function sessionNotFound(message = "session gone") {
   return normalizeError({ kind: "SessionNotFound", message, code: null, position: null });
-}
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
 }
 
 /** Silence the deliberate `console.warn` the reconnect path emits. */
