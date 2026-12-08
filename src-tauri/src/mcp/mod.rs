@@ -7,6 +7,7 @@ mod inspect;
 pub mod query;
 pub mod token;
 mod tools;
+pub use tools::ToolState;
 pub mod transport;
 
 use sqlparser::ast::{Expr, Query, SetExpr, Statement, TableFactor, Visit, Visitor};

@@ -79,6 +79,7 @@ pub async fn setup(driver: DriverSession) -> TestApp {
         SessionInfo {
             driver,
             connection_id: "integration-test".into(),
+            profile_key: String::new(),
         },
     );
 

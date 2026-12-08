@@ -18,6 +18,7 @@ use tokio::sync::Mutex;
 pub use commands::connections::ConnectionProfile;
 pub use commands::schema::SchemaCache;
 
+#[derive(Clone)]
 pub enum DriverSession {
     Postgres(Arc<deadpool_postgres::Pool>),
     Mysql(Arc<mysql_async::Pool>),
@@ -29,9 +30,11 @@ pub struct SessionInfo {
     pub profile_key: String,
 }
 
+pub type Sessions = Mutex<HashMap<String, SessionInfo>>;
+
 pub struct AppState {
     /// session_id -> SessionInfo
-    pub sessions: Mutex<HashMap<String, SessionInfo>>,
+    pub sessions: Arc<Sessions>,
     /// Session-only banner dismiss flag (not persisted to disk)
     pub banner_dismissed: Mutex<bool>,
     /// Introspection results keyed by session + database + schema
@@ -41,7 +44,7 @@ pub struct AppState {
 impl Default for AppState {
     fn default() -> Self {
         Self {
-            sessions: Mutex::new(HashMap::new()),
+            sessions: Arc::default(),
             banner_dismissed: Mutex::new(false),
             schema_cache: SchemaCache::default(),
         }
@@ -174,12 +177,13 @@ pub fn run() {
         .manage(AppState::default())
         .manage(mcp::lifecycle::McpLifecycle::<mcp::McpListener>::default())
         .setup(|app| {
-            app.manage(mcp::policy::PolicyStore::open(
-                app.path().app_data_dir()?.join("mcp_policy.json"),
-            ));
-            app.manage(mcp::activity::ActivityStore::open(
-                app.path().app_data_dir()?.join("mcp_activity.json"),
-            ));
+            let directory = app.path().app_data_dir()?;
+            app.manage(Arc::new(mcp::policy::PolicyStore::open(
+                directory.join("mcp_policy.json"),
+            )));
+            app.manage(Arc::new(mcp::activity::ActivityStore::open(
+                directory.join("mcp_activity.json"),
+            )));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 handle

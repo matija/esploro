@@ -1,8 +1,46 @@
-use crate::{commands::connections, AppError, AppState, ConnectionProfile};
+use crate::{commands::connections, AppError, ConnectionProfile, DriverSession, Sessions};
 use serde_json::{json, Value};
-use tauri::Manager;
+use std::{path::PathBuf, sync::Arc};
 
-use super::policy::PolicyStore;
+use super::{activity::ActivityStore, policy::PolicyStore};
+
+type PasswordLookup = dyn Fn(&str) -> Result<String, AppError> + Send + Sync;
+type ActivityChanged = dyn Fn(&ActivityStore) + Send + Sync;
+
+pub struct ToolState {
+    pub directory: PathBuf,
+    pub policy: Arc<PolicyStore>,
+    pub activity: Arc<ActivityStore>,
+    pub sessions: Arc<Sessions>,
+    pub password: Box<PasswordLookup>,
+    pub activity_changed: Option<Box<ActivityChanged>>,
+}
+
+impl ToolState {
+    async fn driver(&self, profile: &ConnectionProfile) -> Result<DriverSession, AppError> {
+        let id = &profile.id;
+        authorize(&self.policy, id)?;
+        let session = connections::ensure_session(profile, &self.sessions, |id| {
+            authorize(&self.policy, id)?;
+            let password = (self.password)(id)?;
+            authorize(&self.policy, id)?;
+            Ok(password)
+        })
+        .await?;
+        let sessions = self.sessions.lock().await;
+        authorize(&self.policy, id)?;
+        sessions
+            .get(&session)
+            .map(|info| info.driver.clone())
+            .ok_or_else(|| AppError::Connection("Session not found".into()))
+    }
+
+    fn notify_activity(&self) {
+        if let Some(notify) = &self.activity_changed {
+            notify(&self.activity);
+        }
+    }
+}
 
 fn authorize(policy: &PolicyStore, id: &str) -> Result<(), AppError> {
     if policy.permits(id) {
@@ -39,50 +77,29 @@ fn discovery(profiles: &[ConnectionProfile], policy: &PolicyStore) -> Value {
 async fn inspect(
     profiles: &[ConnectionProfile],
     arguments: &Value,
-    state: &AppState,
-    policy: &PolicyStore,
+    state: &ToolState,
 ) -> Result<Value, AppError> {
     let request =
         super::inspect::Request::parse(arguments).map_err(|e| AppError::Validation(e.into()))?;
     let id = arguments["connectionId"].as_str().unwrap();
-    authorize(policy, id)?;
+    authorize(&state.policy, id)?;
     let profile = profiles
         .iter()
         .find(|p| p.id == id)
         .ok_or_else(unavailable)?;
     let result = async {
-        let session = connections::ensure_session(profile, state).await?;
-        authorize(policy, id)?;
-        inspect_page(request, session, state).await
+        let driver = state.driver(profile).await?;
+        request.execute(&driver).await
     }
     .await;
-    authorize(policy, id)?;
+    authorize(&state.policy, id)?;
     result.map_err(|error| {
         AppError::Connection(format!("Cannot inspect connection {id}: {error}. Check the database availability and host/port settings."))
     })
 }
 
-async fn inspect_page(
-    request: super::inspect::Request,
-    session: String,
-    state: &AppState,
-) -> Result<Value, AppError> {
-    let driver = {
-        let sessions = state.sessions.lock().await;
-        match &sessions
-            .get(&session)
-            .ok_or_else(|| AppError::Connection("Session not found".into()))?
-            .driver
-        {
-            crate::DriverSession::Postgres(pool) => crate::DriverSession::Postgres(pool.clone()),
-            crate::DriverSession::Mysql(pool) => crate::DriverSession::Mysql(pool.clone()),
-        }
-    };
-    request.execute(&driver).await
-}
-
-pub(crate) async fn call_cancellable<R: tauri::Runtime>(
-    app: Option<&tauri::AppHandle<R>>,
+pub(crate) async fn call_cancellable(
+    state: Option<&ToolState>,
     name: &str,
     arguments: &Value,
     mut cancelled: tokio::sync::watch::Receiver<bool>,
@@ -90,12 +107,12 @@ pub(crate) async fn call_cancellable<R: tauri::Runtime>(
     tokio::select! {
         biased;
         _ = cancelled.changed() => Err("Request cancelled"),
-        result = call(app, name, arguments) => result,
+        result = call(state, name, arguments) => result,
     }
 }
 
-pub async fn call<R: tauri::Runtime>(
-    app: Option<&tauri::AppHandle<R>>,
+pub async fn call(
+    state: Option<&ToolState>,
     name: &str,
     arguments: &Value,
 ) -> Result<Value, &'static str> {
@@ -119,10 +136,10 @@ pub async fn call<R: tauri::Runtime>(
     if !valid {
         return Err("Unknown tool or invalid arguments");
     }
-    if matches!(name, "inspect_schema" | "execute_query") {
+    if state.is_some() && matches!(name, "inspect_schema" | "execute_query") {
         return Ok(
             match super::database_request(deadline, async |deadline| {
-                call_until(app, name, arguments, deadline)
+                call_until(state, name, arguments, deadline)
                     .await
                     .map_err(|e| AppError::Validation(e.into()))
             })
@@ -135,11 +152,11 @@ pub async fn call<R: tauri::Runtime>(
             },
         );
     }
-    call_until(app, name, arguments, deadline).await
+    call_until(state, name, arguments, deadline).await
 }
 
-async fn call_until<R: tauri::Runtime>(
-    app: Option<&tauri::AppHandle<R>>,
+async fn call_until(
+    state: Option<&ToolState>,
     name: &str,
     arguments: &Value,
     deadline: tokio::time::Instant,
@@ -147,27 +164,29 @@ async fn call_until<R: tauri::Runtime>(
     let mut activity = None;
     let started = std::time::Instant::now();
     let result = async {
-        let app = app.ok_or_else(|| AppError::Connection("Application is unavailable".into()))?;
-        let policy = app.state::<PolicyStore>();
+        let state =
+            state.ok_or_else(|| AppError::Connection("Application is unavailable".into()))?;
+        let policy = &state.policy;
         if name != "list_connections" {
-            authorize(&policy, arguments["connectionId"].as_str().unwrap())?;
+            authorize(policy, arguments["connectionId"].as_str().unwrap())?;
         }
-        let profiles = connections::load_profiles(app).await;
+        let profiles = connections::load_profiles(&state.directory).await;
         if name == "execute_query" {
-            let store = app.state::<super::activity::ActivityStore>();
             let id = arguments["connectionId"].as_str().unwrap();
             let label = profiles
                 .as_ref()
                 .ok()
                 .and_then(|profiles| profiles.iter().find(|p| p.id == id))
                 .map(|p| p.display_name.clone());
-            activity = store
-                .begin(Some(app), id, label, arguments["sql"].as_str().unwrap())
+            activity = state
+                .activity
+                .begin(id, label, arguments["sql"].as_str().unwrap())
                 .ok();
+            state.notify_activity();
         }
         let profiles = profiles?;
         match name {
-            "list_connections" => Ok(discovery(&profiles, &policy)),
+            "list_connections" => Ok(discovery(&profiles, policy)),
             "execute_query" => {
                 let id = arguments["connectionId"].as_str().unwrap();
                 let profile = profiles
@@ -182,37 +201,19 @@ async fn call_until<R: tauri::Runtime>(
                     },
                 )
                 .map_err(AppError::Validation)?;
-                let state = app.state::<AppState>();
-                authorize(&policy, id)?;
-                let session = connections::ensure_session(profile, &state).await?;
-                let driver = match &state
-                    .sessions
-                    .lock()
-                    .await
-                    .get(&session)
-                    .ok_or_else(|| AppError::Connection("Session not found".into()))?
-                    .driver
-                {
-                    crate::DriverSession::Postgres(pool) => {
-                        crate::DriverSession::Postgres(pool.clone())
-                    }
-                    crate::DriverSession::Mysql(pool) => crate::DriverSession::Mysql(pool.clone()),
-                };
-                authorize(&policy, id)?;
+                let driver = state.driver(profile).await?;
                 super::query::execute_until(&driver, arguments["sql"].as_str().unwrap(), deadline)
                     .await
             }
-            _ => inspect(&profiles, arguments, &app.state::<AppState>(), &policy).await,
+            _ => inspect(&profiles, arguments, state).await,
         }
     }
     .await;
-    if let (Some(app), Some(id)) = (app, activity) {
-        let _ = app.state::<super::activity::ActivityStore>().finish(
-            Some(app),
-            &id,
-            started.elapsed().as_millis() as u64,
-            &result,
-        );
+    if let (Some(state), Some(id)) = (state, activity) {
+        let _ = state
+            .activity
+            .finish(&id, started.elapsed().as_millis() as u64, &result);
+        state.notify_activity();
     }
     Ok(match result {
         Ok(value) => {
@@ -228,19 +229,28 @@ async fn call_until<R: tauri::Runtime>(
 mod tests {
     use super::*;
 
-    fn grants(profiles: &[ConnectionProfile]) -> PolicyStore {
-        let path =
-            std::env::temp_dir().join(format!("esploro-tools-{}.json", uuid::Uuid::new_v4()));
-        let policy = PolicyStore::open(path.clone());
+    fn tool_state(
+        grants: &[&str],
+        password: impl Fn(&str) -> Result<String, AppError> + Send + Sync + 'static,
+    ) -> ToolState {
+        let directory =
+            std::env::temp_dir().join(format!("esploro-tools-{}", uuid::Uuid::new_v4()));
+        let policy = PolicyStore::open(directory.join("policy.json"));
         policy
             .save(super::super::policy::McpPolicy {
                 enabled: true,
-                permitted_connection_ids: profiles.iter().map(|p| p.id.clone()).collect(),
+                permitted_connection_ids: grants.iter().map(|id| (*id).into()).collect(),
                 ..Default::default()
             })
             .unwrap();
-        std::fs::remove_file(path).unwrap();
-        policy
+        ToolState {
+            policy: Arc::new(policy),
+            activity: Arc::new(ActivityStore::open(directory.join("history.json"))),
+            directory,
+            sessions: Arc::default(),
+            password: Box::new(password),
+            activity_changed: None,
+        }
     }
 
     fn profile(driver: &str) -> ConnectionProfile {
@@ -248,30 +258,74 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn discovery_exposes_all_profiles_without_credentials_or_sessions() {
-        let state = AppState::default();
-        let profiles = vec![profile("postgres"), profile("mysql")];
-        let result = discovery(&profiles, &grants(&profiles));
-        assert_eq!(result.as_array().unwrap().len(), 2);
-        for (entry, profile) in result.as_array().unwrap().iter().zip(&profiles) {
-            assert_eq!(
-                entry,
-                &json!({"connectionId":profile.id,"label":profile.display_name})
-            );
+    async fn tools_load_profiles_and_authorize_before_credentials_without_tauri() {
+        let granted = profile("postgres");
+        let denied = profile("mysql");
+        let lookups = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = lookups.clone();
+        let state = tool_state(&[&granted.id, "missing"], move |id| {
+            observed.lock().unwrap().push(id.to_owned());
+            Err(AppError::Connection("Fixture lookup reached".into()))
+        });
+        std::fs::write(
+            state.directory.join("connections.json"),
+            serde_json::to_vec(&[&granted, &denied]).unwrap(),
+        )
+        .unwrap();
+        let result = call(Some(&state), "list_connections", &json!({}))
+            .await
+            .unwrap();
+        assert_eq!(result["isError"], false);
+        assert_eq!(
+            result["structuredContent"]["connections"],
+            json!([
+                {"connectionId":granted.id,"label":granted.display_name}
+            ])
+        );
+        assert!(lookups.lock().unwrap().is_empty());
+        for name in ["inspect_schema", "execute_query"] {
+            for id in [&denied.id[..], "missing"] {
+                let mut args = json!({"connectionId":id});
+                if name == "execute_query" {
+                    args["sql"] = json!("SELECT 1");
+                }
+                let result = call(Some(&state), name, &args).await.unwrap();
+                assert_eq!(result["isError"], true);
+                assert_eq!(
+                    result["structuredContent"]["error"],
+                    unavailable().to_string()
+                );
+            }
         }
+        assert!(lookups.lock().unwrap().is_empty());
+        for (name, args) in [
+            ("inspect_schema", json!({"connectionId":granted.id})),
+            (
+                "execute_query",
+                json!({"connectionId":granted.id,"sql":"SELECT 1"}),
+            ),
+        ] {
+            let result = call(Some(&state), name, &args).await.unwrap();
+            assert_eq!(result["isError"], true);
+            assert!(result["structuredContent"]["error"]
+                .as_str()
+                .unwrap()
+                .contains("Fixture lookup reached"));
+        }
+        assert_eq!(*lookups.lock().unwrap(), [granted.id.clone(), granted.id]);
         assert!(state.sessions.lock().await.is_empty());
+        std::fs::remove_dir_all(&state.directory).unwrap();
     }
 
     #[tokio::test]
     async fn inspection_reports_missing_keychain_credentials_without_sessions() {
         for driver in ["postgres", "mysql"] {
-            let state = AppState::default();
             let profile = profile(driver);
+            let state = tool_state(&[&profile.id], connections::lookup_password);
             let error = inspect(
                 std::slice::from_ref(&profile),
                 &json!({"connectionId":profile.id}),
                 &state,
-                &grants(std::slice::from_ref(&profile)),
             )
             .await
             .unwrap_err()
@@ -281,6 +335,7 @@ mod tests {
                 "{error}"
             );
             assert!(state.sessions.lock().await.is_empty());
+            std::fs::remove_dir_all(&state.directory).unwrap();
         }
     }
 
@@ -292,7 +347,7 @@ mod tests {
         for driver in ["postgres", "mysql"] {
             let mut profile = profile(driver);
             profile.port = port;
-            let state = AppState::default();
+            let state = tool_state(&[&profile.id], |_| panic!("must reuse session"));
             let pool = if driver == "postgres" {
                 let mut config = deadpool_postgres::Config::new();
                 config.host = profile.host.clone();
@@ -326,7 +381,6 @@ mod tests {
                 std::slice::from_ref(&profile),
                 &json!({"connectionId":profile.id}),
                 &state,
-                &grants(std::slice::from_ref(&profile)),
             )
             .await
             .unwrap_err()
@@ -337,22 +391,7 @@ mod tests {
                 "{error}"
             );
             assert_eq!(state.sessions.lock().await.len(), 1);
+            std::fs::remove_dir_all(&state.directory).unwrap();
         }
-    }
-
-    #[tokio::test]
-    async fn missing_profile_is_actionable_and_opens_no_session() {
-        let state = AppState::default();
-        let error = inspect(
-            &[],
-            &json!({"connectionId":"missing"}),
-            &state,
-            &grants(&[]),
-        )
-        .await
-        .unwrap_err()
-        .to_string();
-        assert!(error.contains("unavailable") && error.contains("list_connections"));
-        assert!(state.sessions.lock().await.is_empty());
     }
 }

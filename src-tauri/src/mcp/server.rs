@@ -67,14 +67,10 @@ pub struct McpListener {
 }
 
 impl McpListener {
-    pub async fn bind(token: String, app: tauri::AppHandle) -> io::Result<Self> {
-        Self::bind_at("127.0.0.1:19482".parse().unwrap(), token, Some(app)).await
-    }
-
-    pub async fn bind_at<R: tauri::Runtime>(
+    pub async fn bind_at(
         address: SocketAddr,
         token: String,
-        app: Option<tauri::AppHandle<R>>,
+        tools: Option<Arc<super::tools::ToolState>>,
     ) -> io::Result<Self> {
         let listener = TcpListener::bind(address).await.map_err(|error| {
             io::Error::new(error.kind(), format!("Cannot bind MCP listener at {address}: {error}. Stop the process using this port and retry; MCP will not use another port."))
@@ -98,7 +94,7 @@ impl McpListener {
                             continue;
                         };
                         let token = token.clone();
-                        let app = app.clone();
+                        let tools = tools.clone();
                         connections.spawn(async move {
                             let _permit = permit;
                             let (deadline, mut changes) = watch::channel(Some((Instant::now() + Duration::from_secs(5), false)));
@@ -107,9 +103,9 @@ impl McpListener {
                                 deadline.send_replace(None);
                                 let deadline = deadline.clone();
                                 let token = token.clone();
-                                let app = app.clone();
+                                let tools = tools.clone();
                                 async move {
-                                    let response = super::transport::handle_with_app(request, &token, app.as_ref()).await
+                                    let response = super::transport::handle_with_tools(request, &token, tools.as_ref()).await
                                         .map(|body| Full::new(hyper::body::Bytes::from(body)));
                                     deadline.send_replace(Some((Instant::now() + Duration::from_secs(15), true)));
                                     Ok::<_, Infallible>(response)
@@ -182,7 +178,7 @@ mod tests {
         let address = reserved.local_addr().unwrap();
         drop(reserved);
         (
-            McpListener::bind_at::<tauri::Wry>(address, "test-token".into(), None)
+            McpListener::bind_at(address, "test-token".into(), None)
                 .await
                 .unwrap(),
             address,
@@ -249,7 +245,7 @@ mod tests {
     async fn port_conflict_is_actionable() {
         let occupied = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = occupied.local_addr().unwrap();
-        let error = McpListener::bind_at::<tauri::Wry>(address, "test-token".into(), None)
+        let error = McpListener::bind_at(address, "test-token".into(), None)
             .await
             .err()
             .unwrap();

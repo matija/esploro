@@ -4,12 +4,12 @@ use esploro_lib::{
         activity::{ActivityStatus, ActivityStore},
         policy::{McpPolicy, PolicyStore},
         server::McpListener,
+        ToolState,
     },
-    AppState, DriverSession, SessionInfo,
+    ConnectionProfile, DriverSession, SessionInfo,
 };
 use serde_json::{json, Value};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
-use tauri::Manager;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
@@ -67,7 +67,7 @@ async fn traverse(address: SocketAddr, mut args: Value, mode: &str) -> Vec<Value
 }
 
 async fn verify_sdk_client(
-    app: &tauri::App<tauri::test::MockRuntime>,
+    tools: &Arc<ToolState>,
     server: McpListener,
     address: SocketAddr,
     directory: &std::path::Path,
@@ -77,7 +77,8 @@ async fn verify_sdk_client(
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let ids = ["postgres", "mysql", "mariadb"];
-    app.state::<PolicyStore>()
+    tools
+        .policy
         .save(McpPolicy {
             enabled: true,
             permitted_connection_ids: vec!["postgres".into()],
@@ -88,13 +89,9 @@ async fn verify_sdk_client(
     assert!(TcpStream::connect(address).await.is_err());
     let address = "127.0.0.1:19482".parse().unwrap();
     let mut listener = Some(
-        McpListener::bind_at(
-            address,
-            "acceptance-token".into(),
-            Some(app.handle().clone()),
-        )
-        .await
-        .unwrap(),
+        McpListener::bind_at(address, "acceptance-token".into(), Some(tools.clone()))
+            .await
+            .unwrap(),
     );
     let script =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/mcp/verify-client.mjs");
@@ -120,7 +117,7 @@ async fn verify_sdk_client(
             let mut response = json!({"ok":true});
             match command["command"].as_str() {
                 Some("grant") => {
-                    app.state::<PolicyStore>().save(McpPolicy {
+                    tools.policy.save(McpPolicy {
                         enabled: true,
                         permitted_connection_ids: ids.iter().map(|id| (*id).into()).collect(),
                         ..Default::default()
@@ -183,7 +180,7 @@ async fn verify_sdk_client(
                     std::fs::write(directory.join("sdk-token.tmp"), &token)?;
                     std::fs::rename(directory.join("sdk-token.tmp"), &token_path)?;
                     let persisted = std::fs::read_to_string(&token_path)?;
-                    listener = Some(McpListener::bind_at(address, persisted.clone(), Some(app.handle().clone())).await?);
+                    listener = Some(McpListener::bind_at(address, persisted.clone(), Some(tools.clone())).await?);
                     response["token"] = json!(persisted);
                 }
                 Some("shutdown") => {
@@ -217,7 +214,7 @@ async fn verify_sdk_client(
     assert!(TcpStream::connect(address).await.is_err());
     result.expect("SDK acceptance timed out").unwrap();
     assert!(status.success(), "SDK client failed: {status}");
-    assert_eq!(app.state::<AppState>().sessions.lock().await.len(), 3);
+    assert_eq!(tools.sessions.lock().await.len(), 3);
 }
 
 #[tokio::test]
@@ -225,7 +222,7 @@ async fn listener_replacement_rejects_old_token_and_closes_keep_alive() {
     let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = reservation.local_addr().unwrap();
     drop(reservation);
-    let listener = McpListener::bind_at::<tauri::Wry>(address, "old".into(), None)
+    let listener = McpListener::bind_at(address, "old".into(), None)
         .await
         .unwrap();
     let mut socket = TcpStream::connect(address).await.unwrap();
@@ -239,7 +236,7 @@ async fn listener_replacement_rejects_old_token_and_closes_keep_alive() {
         .unwrap();
     assert!(String::from_utf8_lossy(&response[..count]).starts_with("HTTP/1.1 200"));
     listener.shutdown().await.unwrap();
-    let listener = McpListener::bind_at::<tauri::Wry>(address, "new".into(), None)
+    let listener = McpListener::bind_at(address, "new".into(), None)
         .await
         .unwrap();
     let mut remaining = Vec::new();
@@ -257,7 +254,6 @@ async fn authenticated_http_tools_against_all_databases() {
     let _guard = super::mcp_query::AGENT_TESTS.lock().await;
     let directory = std::env::temp_dir().join(format!("esploro-http-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir_all(&directory).unwrap();
-    let state = AppState::default();
     let mut profiles = Vec::new();
     let mut sessions = Vec::new();
     for (id, variable, driver) in [
@@ -312,47 +308,43 @@ async fn authenticated_http_tools_against_all_databases() {
                 }
             }
         }
+        let profile: ConnectionProfile = serde_json::from_value(json!({"id":id,"displayName":id,"driver":driver,"host":"127.0.0.1","port":1,"database":common::db_name_from_url(&url),"username":"acceptance","sslMode":"disable","createdAt":"","updatedAt":""})).unwrap();
         sessions.push((
             id.to_string(),
             SessionInfo {
                 driver: session,
                 connection_id: id.into(),
+                profile_key: serde_json::to_string(&profile).unwrap(),
             },
         ));
-        profiles.push(json!({"id":id,"displayName":id,"driver":driver,"host":"127.0.0.1","port":1,"database":common::db_name_from_url(&url),"username":"acceptance","sslMode":"disable","createdAt":"","updatedAt":""}));
+        profiles.push(profile);
     }
-    let mut context = tauri::test::mock_context(tauri::test::noop_assets());
-    context.config_mut().identifier = directory.to_string_lossy().into_owned();
-    let app = tauri::test::mock_builder()
-        .manage(PolicyStore::open(directory.join("policy.json")))
-        .manage(state)
-        .manage(ActivityStore::open(directory.join("activity.json")))
-        .build(context)
-        .unwrap();
-    let data = app.path().app_data_dir().unwrap();
-    std::fs::create_dir_all(&data).unwrap();
+    let tools = Arc::new(ToolState {
+        directory: directory.clone(),
+        policy: Arc::new(PolicyStore::open(directory.join("policy.json"))),
+        activity: Arc::new(ActivityStore::open(directory.join("activity.json"))),
+        sessions: Arc::default(),
+        password: Box::new(|id| panic!("expected a fixture pool for {id}")),
+        activity_changed: None,
+    });
     std::fs::write(
-        data.join("connections.json"),
+        directory.join("connections.json"),
         serde_json::to_vec(&profiles).unwrap(),
     )
     .unwrap();
     let reserved = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = reserved.local_addr().unwrap();
     drop(reserved);
-    let server = McpListener::bind_at(
-        address,
-        "acceptance-token".into(),
-        Some(app.handle().clone()),
-    )
-    .await
-    .unwrap();
+    let server = McpListener::bind_at(address, "acceptance-token".into(), Some(tools.clone()))
+        .await
+        .unwrap();
     let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_connections","arguments":{}}});
     assert_eq!(request(address, "wrong", message.clone()).await.0, 401);
     assert_eq!(request(address, "", message).await.0, 401);
     let discovery = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
-    let tools = request(address, "acceptance-token", discovery).await;
-    assert_eq!(tools.0, 200);
-    assert_eq!(tools.1["result"]["tools"].as_array().unwrap().len(), 3);
+    let listed = request(address, "acceptance-token", discovery).await;
+    assert_eq!(listed.0, 200);
+    assert_eq!(listed.1["result"]["tools"].as_array().unwrap().len(), 3);
     let initialize = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"acceptance","version":"1"}}});
     assert_eq!(
         request(address, "acceptance-token", initialize).await.1["result"]["protocolVersion"],
@@ -376,10 +368,11 @@ async fn authenticated_http_tools_against_all_databases() {
             } else {
                 unavailable = Some(result);
             }
-            assert!(app.state::<AppState>().sessions.lock().await.is_empty());
+            assert!(tools.sessions.lock().await.is_empty());
         }
     }
-    app.state::<PolicyStore>()
+    tools
+        .policy
         .save(McpPolicy {
             enabled: true,
             permitted_connection_ids: vec!["postgres".into()],
@@ -406,10 +399,11 @@ async fn authenticated_http_tools_against_all_databases() {
             } else {
                 expected = Some(result);
             }
-            assert!(app.state::<AppState>().sessions.lock().await.is_empty());
+            assert!(tools.sessions.lock().await.is_empty());
         }
     }
-    app.state::<PolicyStore>()
+    tools
+        .policy
         .save(McpPolicy {
             enabled: true,
             permitted_connection_ids: vec!["postgres".into(), "mysql".into(), "mariadb".into()],
@@ -425,7 +419,7 @@ async fn authenticated_http_tools_against_all_databases() {
         3
     );
     assert!(!list.to_string().contains("username"));
-    assert!(app.state::<AppState>().sessions.lock().await.is_empty());
+    assert!(tools.sessions.lock().await.is_empty());
     for args in [
         json!({"connectionId":"postgres","cursor":"invalid"}),
         json!({"connectionId":"mysql","object":"x"}),
@@ -433,14 +427,10 @@ async fn authenticated_http_tools_against_all_databases() {
     ] {
         let (_, invalid) = request(address, "acceptance-token", json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect_schema","arguments":args}})).await;
         assert!(invalid.get("error").is_some(), "{invalid}");
-        assert!(app.state::<AppState>().sessions.lock().await.is_empty());
+        assert!(tools.sessions.lock().await.is_empty());
     }
-    app.state::<AppState>()
-        .sessions
-        .lock()
-        .await
-        .extend(sessions);
-    let state = app.state::<AppState>();
+    tools.sessions.lock().await.extend(sessions);
+    let state = &tools;
     let held = state.sessions.lock().await;
     let pending = json!({"jsonrpc":"2.0","id":"cancel-me","method":"tools/call","params":{"name":"inspect_schema","arguments":{"connectionId":"postgres"}}});
     let work = tokio::spawn(request(address, "acceptance-token", pending.clone()));
@@ -792,9 +782,7 @@ async fn authenticated_http_tools_against_all_databases() {
             true
         );
     }
-    app.state::<PolicyStore>()
-        .save(McpPolicy::default())
-        .unwrap();
+    tools.policy.save(McpPolicy::default()).unwrap();
     assert_eq!(
         call(address, "list_connections", json!({})).await["structuredContent"]["connections"],
         json!([])
@@ -808,16 +796,17 @@ async fn authenticated_http_tools_against_all_databases() {
         assert_eq!(result["isError"], true);
         assert!(result["structuredContent"].get("schemas").is_none());
         assert!(result["structuredContent"].get("rows").is_none());
-        assert_eq!(app.state::<AppState>().sessions.lock().await.len(), 3);
+        assert_eq!(tools.sessions.lock().await.len(), 3);
     }
-    app.state::<PolicyStore>()
+    tools
+        .policy
         .save(McpPolicy {
             enabled: true,
             permitted_connection_ids: vec!["postgres".into(), "mysql".into(), "mariadb".into()],
             ..Default::default()
         })
         .unwrap();
-    let history = app.state::<ActivityStore>().history();
+    let history = tools.activity.history();
     assert_eq!(history.len(), 20);
     assert_eq!(
         history
@@ -838,24 +827,24 @@ async fn authenticated_http_tools_against_all_databases() {
             true
         );
     }
-    let history = app.state::<ActivityStore>().history();
+    let history = tools.activity.history();
     assert_eq!(history.len(), 20);
     assert!(history
         .windows(2)
         .all(|entries| entries[0].started_at >= entries[1].started_at));
-    assert!(app.state::<ActivityStore>().degraded());
+    assert!(tools.activity.degraded());
     assert_eq!(history[0].status, ActivityStatus::Succeeded);
     std::fs::remove_dir(directory.join("activity.json.tmp")).unwrap();
-    app.state::<ActivityStore>().retry().unwrap();
-    assert!(!app.state::<ActivityStore>().degraded());
+    tools.activity.retry().unwrap();
+    assert!(!tools.activity.degraded());
     let reopened = ActivityStore::open(directory.join("activity.json"));
     assert_eq!(reopened.history().len(), 20);
-    reopened.clear(Some(app.handle())).unwrap();
+    reopened.clear().unwrap();
     assert!(ActivityStore::open(directory.join("activity.json"))
         .history()
         .is_empty());
     if std::env::var_os("ESPLORO_VERIFY_SDK").is_some() {
-        verify_sdk_client(&app, server, address, &directory).await;
+        verify_sdk_client(&tools, server, address, &directory).await;
     } else {
         assert!(
             std::env::var_os("ESPLORO_REQUIRE_DATABASES").is_none(),
@@ -864,6 +853,6 @@ async fn authenticated_http_tools_against_all_databases() {
         server.shutdown().await.unwrap();
     }
     assert!(TcpStream::connect(address).await.is_err());
-    drop(app);
+    drop(tools);
     std::fs::remove_dir_all(directory).unwrap();
 }

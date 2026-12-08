@@ -1,4 +1,4 @@
-pub use crate::mcp::activity;
+pub mod activity;
 pub mod connections;
 pub mod data;
 pub mod license;

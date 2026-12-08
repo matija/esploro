@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
+use tokio::io::AsyncWriteExt;
 
 use deadpool_postgres::{Config as PoolConfig, ManagerConfig, RecyclingMethod, Runtime};
 use serde::{Deserialize, Serialize};
@@ -12,7 +13,7 @@ use crate::db::{
     humanize_connection_error, mysql_conn, CONNECT_TIMEOUT, KEEPALIVE_IDLE, POOL_WAIT_TIMEOUT,
     RECYCLE_TIMEOUT,
 };
-use crate::{AppError, AppState, DriverSession, SessionInfo};
+use crate::{AppError, AppState, DriverSession, SessionInfo, Sessions};
 
 #[derive(Serialize, Deserialize, specta::Type, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -107,17 +108,8 @@ fn keychain_entry(id: &str) -> Result<keyring::Entry, AppError> {
 // File-storage helpers
 // ---------------------------------------------------------------------------
 
-async fn connections_path<R: tauri::Runtime>(app: &AppHandle<R>) -> Result<PathBuf, AppError> {
-    let dir = app.path().app_data_dir()?;
-    tokio::fs::create_dir_all(&dir).await?;
-    Ok(dir.join("connections.json"))
-}
-
-pub(crate) async fn load_profiles<R: tauri::Runtime>(
-    app: &AppHandle<R>,
-) -> Result<Vec<ConnectionProfile>, AppError> {
-    let path = connections_path(app).await?;
-    let data = match tokio::fs::read_to_string(&path).await {
+pub(crate) async fn load_profiles(directory: &Path) -> Result<Vec<ConnectionProfile>, AppError> {
+    let data = match tokio::fs::read_to_string(directory.join("connections.json")).await {
         Ok(data) => data,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(e) => return Err(AppError::from(e)),
@@ -125,10 +117,26 @@ pub(crate) async fn load_profiles<R: tauri::Runtime>(
     serde_json::from_str(&data).map_err(AppError::from)
 }
 
-async fn save_profiles(app: &AppHandle, profiles: &[ConnectionProfile]) -> Result<(), AppError> {
-    let path = connections_path(app).await?;
-    let data = serde_json::to_string_pretty(profiles)?;
-    tokio::fs::write(&path, data).await.map_err(AppError::from)
+async fn save_profiles(directory: &Path, profiles: &[ConnectionProfile]) -> Result<(), AppError> {
+    let data = serde_json::to_vec_pretty(profiles)?;
+    tokio::fs::create_dir_all(directory).await?;
+    let temporary = directory.join(format!(".connections-{}.tmp", Uuid::new_v4()));
+    let mut file = tokio::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&temporary)
+        .await?;
+    let result = async {
+        file.write_all(&data).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&temporary, directory.join("connections.json")).await
+    }
+    .await;
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(temporary).await;
+    }
+    Ok(result?)
 }
 
 // ---------------------------------------------------------------------------
@@ -252,7 +260,7 @@ fn build_mysql_pool(
 #[tauri::command]
 #[specta::specta]
 pub async fn list_connections(app: AppHandle) -> Result<Vec<ConnectionProfile>, AppError> {
-    load_profiles(&app).await
+    load_profiles(&app.path().app_data_dir()?).await
 }
 
 #[tauri::command]
@@ -285,9 +293,10 @@ pub async fn create_connection(
         updated_at: now,
     };
 
-    let mut profiles = load_profiles(&app).await?;
+    let directory = app.path().app_data_dir()?;
+    let mut profiles = load_profiles(&directory).await?;
     profiles.push(profile);
-    save_profiles(&app, &profiles).await?;
+    save_profiles(&directory, &profiles).await?;
 
     Ok(id)
 }
@@ -301,7 +310,8 @@ pub async fn update_connection(
     password: Option<String>,
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
-    let mut profiles = load_profiles(&app).await?;
+    let directory = app.path().app_data_dir()?;
+    let mut profiles = load_profiles(&directory).await?;
     let profile = profiles
         .iter_mut()
         .find(|p| p.id == id)
@@ -326,7 +336,7 @@ pub async fn update_connection(
 
     let mut sessions = state.sessions.lock().await;
     sessions.retain(|_, info| info.connection_id != id);
-    save_profiles(&app, &profiles).await
+    save_profiles(&directory, &profiles).await
 }
 
 #[tauri::command]
@@ -337,9 +347,10 @@ pub async fn delete_connection(
     state: State<'_, AppState>,
 ) -> Result<(), AppError> {
     // Remove from storage
-    let mut profiles = load_profiles(&app).await?;
+    let directory = app.path().app_data_dir()?;
+    let mut profiles = load_profiles(&directory).await?;
     profiles.retain(|p| p.id != id);
-    save_profiles(&app, &profiles).await?;
+    save_profiles(&directory, &profiles).await?;
 
     // Remove Keychain entry (best-effort; entry might not exist)
     let _ = keychain_entry(&id).and_then(|e| e.delete_password().map_err(AppError::from));
@@ -409,33 +420,30 @@ pub async fn connect(
     id: String,
     state: State<'_, AppState>,
 ) -> Result<String, AppError> {
-    let profiles = load_profiles(&app).await?;
+    let profiles = load_profiles(&app.path().app_data_dir()?).await?;
     let profile = profiles
         .iter()
         .find(|p| p.id == id)
         .ok_or_else(|| format!("Connection {id} not found"))?;
 
-    ensure_session(profile, &state).await
+    ensure_session(profile, &state.sessions, lookup_password).await
+}
+
+pub(crate) fn lookup_password(id: &str) -> Result<String, AppError> {
+    keychain_entry(id)?.get_password().map_err(|_| {
+        AppError::Connection(format!(
+            "Credentials unavailable for connection {id}. Save its password in Keychain and retry."
+        ))
+    })
 }
 
 pub(crate) async fn ensure_session(
     profile: &ConnectionProfile,
-    state: &AppState,
-) -> Result<String, AppError> {
-    ensure_session_with_password(profile, state, || {
-        keychain_entry(&profile.id)?.get_password().map_err(|_| {
-            AppError::Connection(format!("Credentials unavailable for connection {}. Save its password in Keychain and retry.", profile.id))
-        })
-    }).await
-}
-
-async fn ensure_session_with_password(
-    profile: &ConnectionProfile,
-    state: &AppState,
-    password: impl FnOnce() -> Result<String, AppError>,
+    sessions: &Sessions,
+    password: impl FnOnce(&str) -> Result<String, AppError>,
 ) -> Result<String, AppError> {
     let id = &profile.id;
-    let mut sessions = state.sessions.lock().await;
+    let mut sessions = sessions.lock().await;
     let profile_key = serde_json::to_string(profile)?;
     if let Some((session_id, _)) = sessions
         .iter()
@@ -443,7 +451,7 @@ async fn ensure_session_with_password(
     {
         return Ok(session_id.clone());
     }
-    let password = password()?;
+    let password = password(id)?;
     let session_id = Uuid::new_v4().to_string();
 
     match profile.driver {
@@ -530,13 +538,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn profile_edits_and_deletion_publish_complete_snapshots() {
+        use std::io::Read;
+
+        let directory = std::env::temp_dir().join(format!("esploro-profiles-{}", Uuid::new_v4()));
+        let path = directory.join("connections.json");
+        assert!(load_profiles(&directory).await.unwrap().is_empty());
+
+        let mut profile = profile(DbDriver::Postgres, 5432);
+        save_profiles(&directory, std::slice::from_ref(&profile))
+            .await
+            .unwrap();
+        let mut original = std::fs::File::open(&path).unwrap();
+        profile.display_name = "Renamed".into();
+        save_profiles(&directory, std::slice::from_ref(&profile))
+            .await
+            .unwrap();
+        let edited = load_profiles(&directory).await.unwrap();
+        assert_eq!(edited[0].id, profile.id);
+        assert_eq!(edited[0].display_name, "Renamed");
+
+        save_profiles(&directory, &[]).await.unwrap();
+        assert!(load_profiles(&directory).await.unwrap().is_empty());
+        let mut data = String::new();
+        original.read_to_string(&mut data).unwrap();
+        let snapshot: Vec<ConnectionProfile> = serde_json::from_str(&data).unwrap();
+        assert_eq!(snapshot[0].display_name, "Test");
+        assert_eq!(std::fs::read_dir(&directory).unwrap().count(), 1);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[tokio::test]
     async fn unreachable_databases_leave_no_sessions_for_both_drivers() {
         let reserved = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = reserved.local_addr().unwrap().port();
         drop(reserved);
         for driver in [DbDriver::Postgres, DbDriver::Mysql] {
             let state = AppState::default();
-            let error = ensure_session_with_password(&profile(driver, port), &state, || {
+            let error = ensure_session(&profile(driver, port), &state.sessions, |_| {
                 Ok("test-password".into())
             })
             .await
@@ -570,8 +609,8 @@ mod tests {
                 },
             );
             let (first, second) = tokio::join!(
-                ensure_session_with_password(&profile, &state, || panic!("must reuse session")),
-                ensure_session_with_password(&profile, &state, || panic!("must reuse session")),
+                ensure_session(&profile, &state.sessions, |_| panic!("must reuse session")),
+                ensure_session(&profile, &state.sessions, |_| panic!("must reuse session")),
             );
             assert_eq!(first.unwrap(), "existing");
             assert_eq!(second.unwrap(), "existing");

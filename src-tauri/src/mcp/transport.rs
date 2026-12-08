@@ -98,13 +98,13 @@ pub async fn handle<B: Body>(request: Request<B>, token: &str) -> http::Response
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    handle_with_app::<B, tauri::Wry>(request, token, None).await
+    handle_with_tools(request, token, None).await
 }
 
-pub async fn handle_with_app<B: Body, R: tauri::Runtime>(
+pub async fn handle_with_tools<B: Body>(
     request: Request<B>,
     token: &str,
-    app: Option<&tauri::AppHandle<R>>,
+    tools: Option<&std::sync::Arc<super::tools::ToolState>>,
 ) -> http::Response<Vec<u8>>
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
@@ -265,11 +265,11 @@ where
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            let app = app.cloned();
+            let tools = tools.cloned();
             let name = name.to_string();
             let work = tokio::spawn(async move {
                 let _active = active;
-                super::tools::call_cancellable(app.as_ref(), &name, &arguments, cancelled).await
+                super::tools::call_cancellable(tools.as_deref(), &name, &arguments, cancelled).await
             });
             match work.await {
                 Ok(Ok(result)) => result,

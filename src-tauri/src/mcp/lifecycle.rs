@@ -1,5 +1,6 @@
 use super::{McpListener, ENDPOINT};
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::Manager;
 use tokio::sync::Mutex;
 
@@ -86,6 +87,34 @@ impl<L> McpLifecycle<L> {
     }
 }
 
+fn desktop_tools<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+) -> tauri::Result<Arc<super::tools::ToolState>> {
+    Ok(Arc::new(super::tools::ToolState {
+        directory: app.path().app_data_dir()?,
+        policy: app
+            .state::<Arc<super::policy::PolicyStore>>()
+            .inner()
+            .clone(),
+        activity: app
+            .state::<Arc<super::activity::ActivityStore>>()
+            .inner()
+            .clone(),
+        sessions: app.state::<crate::AppState>().sessions.clone(),
+        password: Box::new(crate::commands::connections::lookup_password),
+        activity_changed: Some(Box::new(move |store| {
+            crate::commands::activity::emit_history(&app, store);
+        })),
+    }))
+}
+
+async fn bind_desktop(token: String, app: tauri::AppHandle) -> Result<McpListener, String> {
+    let tools = desktop_tools(app).map_err(|error| error.to_string())?;
+    McpListener::bind_at("127.0.0.1:19482".parse().unwrap(), token, Some(tools))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 impl McpLifecycle {
     pub async fn start(&self, app: tauri::AppHandle) {
         let _transition = self.transition.lock().await;
@@ -94,7 +123,7 @@ impl McpLifecycle {
 
     async fn start_enabled(&self, app: tauri::AppHandle) {
         if !self
-            .prepare(app.state::<super::policy::PolicyStore>().get().enabled)
+            .prepare(app.state::<Arc<super::policy::PolicyStore>>().get().enabled)
             .await
         {
             return;
@@ -105,12 +134,8 @@ impl McpLifecycle {
             .and_then(|result| {
                 result.map_err(|_| "Cannot access MCP token in Keychain".to_string())
             });
-        self.start_with(token, |token| async {
-            McpListener::bind(token, app)
-                .await
-                .map_err(|error| error.to_string())
-        })
-        .await;
+        self.start_with(token, |token| async { bind_desktop(token, app).await })
+            .await;
     }
 
     async fn replace_with<F, Fut>(&self, persist: F) -> Result<String, String>
@@ -147,7 +172,7 @@ impl McpLifecycle {
 #[tauri::command]
 #[specta::specta]
 pub fn get_mcp_policy(
-    policy: tauri::State<'_, super::policy::PolicyStore>,
+    policy: tauri::State<'_, Arc<super::policy::PolicyStore>>,
 ) -> super::policy::McpPolicy {
     policy.get()
 }
@@ -161,7 +186,7 @@ pub async fn set_mcp_enabled(
 ) -> Result<(), String> {
     let _transition = state.transition.lock().await;
     state.stop_listener().await;
-    let store = app.state::<super::policy::PolicyStore>();
+    let store = app.state::<Arc<super::policy::PolicyStore>>();
     let mut policy = store.get();
     policy.enabled = enabled;
     store.save(policy).map_err(|error| error.to_string())?;
@@ -178,7 +203,7 @@ pub async fn set_mcp_grants(
 ) -> Result<(), String> {
     let _transition = state.transition.lock().await;
     state.stop_listener().await;
-    let store = app.state::<super::policy::PolicyStore>();
+    let store = app.state::<Arc<super::policy::PolicyStore>>();
     let mut policy = store.get();
     policy.permitted_connection_ids = permitted_connection_ids;
     store.save(policy).map_err(|error| error.to_string())?;
@@ -202,15 +227,11 @@ pub async fn replace_mcp_token(
         })
         .await?;
     if state
-        .prepare(app.state::<super::policy::PolicyStore>().get().enabled)
+        .prepare(app.state::<Arc<super::policy::PolicyStore>>().get().enabled)
         .await
     {
         state
-            .start_with(Ok(token), |token| async {
-                McpListener::bind(token, app)
-                    .await
-                    .map_err(|error| error.to_string())
-            })
+            .start_with(Ok(token), |token| async { bind_desktop(token, app).await })
             .await;
     }
     Ok(())
@@ -272,7 +293,10 @@ mod tests {
                 })
                 .unwrap();
             let app = tauri::test::mock_builder()
-                .manage(policy)
+                .manage(Arc::new(policy))
+                .manage(Arc::new(super::super::activity::ActivityStore::open(
+                    directory.join("activity.json"),
+                )))
                 .manage(crate::AppState::default())
                 .build(context)
                 .unwrap();
@@ -299,12 +323,12 @@ mod tests {
             let token = uuid::Uuid::new_v4().to_string();
             state
                 .start_with(Ok(token.clone()), |token| async {
-                    McpListener::bind_at::<tauri::Wry>("127.0.0.1:0".parse().unwrap(), token, None)
+                    McpListener::bind_at("127.0.0.1:0".parse().unwrap(), token, None)
                         .await
                         .map_err(|error| error.to_string())
                 })
                 .await;
-            let worker_app = app.handle().clone();
+            let worker_tools = desktop_tools(app.handle().clone()).unwrap();
             let worker_token = token.clone();
             let work = tokio::spawn(async move {
                 let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect_schema","arguments":{"connectionId":"saved"}}}).to_string();
@@ -316,8 +340,12 @@ mod tests {
                     .header("mcp-protocol-version", "2025-06-18")
                     .body(Full::new(hyper::body::Bytes::from(body)))
                     .unwrap();
-                super::super::transport::handle_with_app(request, &worker_token, Some(&worker_app))
-                    .await
+                super::super::transport::handle_with_tools(
+                    request,
+                    &worker_token,
+                    Some(&worker_tools),
+                )
+                .await
             });
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
             assert!(!work.is_finished());
@@ -331,7 +359,7 @@ mod tests {
                 }
                 _ => state.stop_listener().await,
             }
-            let store = app.state::<super::super::policy::PolicyStore>();
+            let store = app.state::<Arc<super::super::policy::PolicyStore>>();
             let mut policy = store.get();
             if transition == "disable" {
                 policy.enabled = false;
@@ -370,7 +398,7 @@ mod tests {
         assert!(state.prepare(store.get().enabled).await);
         state
             .start_with(Ok("secret".into()), |token| async {
-                McpListener::bind_at::<tauri::Wry>(address, token, None)
+                McpListener::bind_at(address, token, None)
                     .await
                     .map_err(|error| error.to_string())
             })
@@ -386,7 +414,7 @@ mod tests {
             assert!(state.prepare(restarted.get().enabled).await);
             state
                 .start_with(Ok("secret".into()), |token| async {
-                    McpListener::bind_at::<tauri::Wry>(address, token, None)
+                    McpListener::bind_at(address, token, None)
                         .await
                         .map_err(|error| error.to_string())
                 })
@@ -412,7 +440,7 @@ mod tests {
         let address = "127.0.0.1:0".parse().unwrap();
         state
             .start_with(Ok("old".into()), |token| async {
-                McpListener::bind_at::<tauri::Wry>(address, token, None)
+                McpListener::bind_at(address, token, None)
                     .await
                     .map_err(|error| error.to_string())
             })
@@ -429,7 +457,7 @@ mod tests {
         assert!(state.prepare(true).await);
         state
             .start_with(Ok(token), |token| async {
-                McpListener::bind_at::<tauri::Wry>(address, token, None)
+                McpListener::bind_at(address, token, None)
                     .await
                     .map_err(|error| error.to_string())
             })
