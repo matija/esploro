@@ -18,19 +18,19 @@ A SQL client for Mac. Browse and edit PostgreSQL, MySQL, and MariaDB databases, 
 
 ## MCP access
 
-MCP starts disabled, including after upgrading from the earlier MCP version. Existing installations receive no automatic profile grants. New Connection profiles remain unavailable until you grant access.
+MCP starts disabled. Grant each saved Connection profile that you want a client to access.
 
-1. Open **Settings → MCP**.
-2. Select the permitted Connection profiles.
-3. Select **Enable MCP**.
-4. Copy the configuration into a client that supports Streamable HTTP and bearer authentication.
-5. Keep Esploro open while the client uses MCP.
+1. Save a database connection in Esploro.
+2. Open **Settings → MCP** and select the Connection profiles to grant.
+3. Select **Enable MCP** and **Allow local MCP launch**.
+4. Select **Copy local configuration** and paste it into a client that supports launching an MCP command.
+5. Quit Esploro and start the client. The client starts Esploro in stdio mode and discovers granted profiles with `list_connections`.
 
-The endpoint is `http://127.0.0.1:19482/mcp`. Clients discover only permitted profiles. Inspection returns separate pages of schemas, tables/views, and columns. Inspection and queries share two execution slots and a 30-second request deadline.
+The client runs under the macOS account that saved the profiles. If a tool reports a Keychain error, unlock Keychain or approve access in the desktop app and retry. A service that starts before Keychain is available or runs under another account needs its own credential setup.
 
-Settings supports enable, disable, and **Retry listener** without an app restart. Disabling MCP cancels MCP work and releases the listener. Normal app Sessions remain open.
+Use **Copy configuration** for Streamable HTTP at `http://127.0.0.1:19482/mcp`. Keep the desktop app open for HTTP. **Retry listener** retries the HTTP listener without restarting Esploro. **Replace token** cancels HTTP work and invalidates the old token after Keychain saves the replacement. Copy the new HTTP configuration into each client.
 
-**Replace token** requires confirmation and stops current MCP work. After successful replacement, the old token fails authentication, including on existing HTTP connections. Replace the configuration in every agent. If Keychain persistence fails, the previous token remains valid and MCP stays stopped. Review the listener status before retrying.
+Remove a profile grant or clear **Enable MCP** to stop access and cancel MCP work. Clear **Allow local MCP launch** to stop only stdio access. Normal desktop Sessions stay open. Each Esploro process has two slots for inspection and queries. Each accepted database request has a 30-second deadline.
 
 **Settings → MCP Activity** shows the latest 20 query attempts. SQL literals and database errors can contain sensitive information. History excludes result rows and bearer tokens. If storage fails, history stays in memory without blocking startup or successful query results.
 

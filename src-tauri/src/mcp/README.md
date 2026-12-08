@@ -4,7 +4,7 @@
 
 MCP starts disabled with no permitted Connection profiles. This change also applies to existing installations from the MCP MVP. Earlier automatic access does not create grants. New profiles remain unavailable until the user grants access.
 
-The versioned app-data file `mcp_policy.json` stores `enabled` and `permittedConnectionIds`, separate from credentials and UI preferences. Missing policy storage uses disabled defaults. Invalid or unreadable storage denies access. Saves replace the file atomically.
+The versioned app-data file `mcp_policy.json` stores `enabled`, `permittedConnectionIds`, `localLaunchEnabled`, and the policy revision. Credentials and UI preferences live separately. Version 1 keeps its existing grants and starts with local launch off. Missing, invalid, or unreadable policy storage denies access. Saves replace the file atomically.
 
 In **Settings → MCP**, select permitted profiles and enable MCP. Only permitted profiles appear in `list_connections`. Denied and missing IDs return the same unavailable error without opening a Session. Backend authorization applies before Session acquisition and database work.
 
@@ -12,13 +12,46 @@ Disabled MCP does not bind a listener. Disable stops admission, cancels MCP work
 
 **Replace token** requires confirmation. Replacement stops admission and cancels MCP work before saving a fresh token in Keychain. After persistence succeeds, the listener restarts if MCP remains enabled. The old token then fails on new and existing HTTP connections.
 
-After successful replacement, replace the configuration in every agent. If persistence fails, the previous persisted token remains valid and MCP stays stopped. Review the Settings status before retrying.
+After successful replacement, replace the HTTP configuration in every agent. If persistence fails, the previous persisted token remains valid and the HTTP listener stays stopped. Review the Settings status before retrying.
 
 Profile grants do not replace database Roles. Read-only access does not prevent disclosure, including disclosure to a cloud agent provider. Views, operators, and database name resolution can invoke user code. Use restricted database Roles for sensitive data. Result limits do not cap process memory for individual values received by database drivers.
 
 ## Supported client setup
 
-Esploro supports authenticated Streamable HTTP at `http://127.0.0.1:19482/mcp` and negotiates MCP protocol version `2025-06-18`. Keep Esploro open while the client uses MCP. Clients must support this negotiated version and custom bearer headers. The server provides tools, without resources, prompts, or server event streams.
+Both transports negotiate MCP protocol version `2025-06-18` and provide the same tools.
+
+### Local launch over stdio
+
+1. Save a database connection in Esploro.
+2. Open **Settings → MCP** and grant the Connection profiles to share.
+3. Select **Enable MCP** and **Allow local MCP launch**.
+4. Select **Copy local configuration** and paste it into the client's MCP server settings.
+5. Quit the desktop app and start the client. Call `list_connections` to find the profile IDs for inspection and queries.
+
+Esploro copies the full path of its running executable. For an app installed in `/Applications`, the configuration looks like this.
+
+```json
+{
+  "mcpServers": {
+    "esploro": {
+      "command": "/Applications/Esploro.app/Contents/MacOS/esploro",
+      "args": ["mcp", "--stdio"]
+    }
+  }
+}
+```
+
+If the client has separate command and arguments fields, enter the copied path and the two arguments in those fields. The configuration contains only the executable path and arguments. The client starts and owns the Esploro child process. The child uses the saved profiles and opens database connections on demand.
+
+Any software that can launch Esploro under your macOS account can use the granted profiles while local launch is enabled. The child reads saved passwords from that account's Keychain without opening an approval dialog. A locked Keychain, missing password, or required approval returns a Keychain error. Unlock Keychain or connect to the profile in the desktop app to save its password or approve access. Then retry the tool.
+
+A service that runs under another user or starts before your Keychain is available needs separate credential provisioning. The copied configuration assumes the saved profiles and Keychain of the same macOS account.
+
+To revoke access, remove a profile grant in **Settings → MCP**. Clear **Allow local MCP launch** to stop stdio access. Clear **Enable MCP** to stop both transports. A running stdio child cancels active tool requests when the policy changes and drops its old database pools. Once disabled, discovery returns no profiles and direct tool calls return the unavailable error. Normal desktop Sessions stay open.
+
+### Streamable HTTP
+
+Esploro provides authenticated Streamable HTTP at `http://127.0.0.1:19482/mcp`. Keep Esploro open while the client uses HTTP. Clients must support the negotiated protocol version and custom bearer headers. The server provides tools without resources, prompts, or server event streams.
 
 1. Open **Settings → MCP**.
 2. Grant the required Connection profiles.
@@ -102,13 +135,13 @@ After cursor expiry, restart traversal without a cursor.
 
 ## Deadlines, admission, and cancellation
 
-Inspection and queries share two execution slots. A third concurrent database tool fails immediately with a busy error and `retryable: true`. Accepted work has one 30-second deadline from tool entry through result construction. This budget includes profile loading, authorization, Session acquisition, and database work.
+Inspection and queries share two execution slots per Esploro process. A third concurrent database tool fails immediately with a busy error and `retryable: true`. Accepted work has one 30-second deadline from tool entry through result construction. This budget includes profile loading, authorization, Session acquisition, and database work.
 
 PostgreSQL queries apply transaction-local statement and lock timeouts within the remaining budget. MySQL uses `max_execution_time`, and MariaDB uses `max_statement_time`. Unsupported server versions fail closed. Query execution uses read-only transactions. Cancellation and cleanup discard uncertain connections instead of returning them for normal pool reuse.
 
-HTTP admission permits at most 16 active sockets. Header receipt and body receipt each have a five-second deadline. Idle keep-alive sockets expire after 15 seconds. Request bodies have a 128 KiB limit. SQL has a 64 KiB limit.
+HTTP admission permits at most 16 active sockets. Header receipt and body receipt each have a five-second deadline. Idle keep-alive sockets expire after 15 seconds. HTTP request bodies and stdio frames have a 128 KiB limit. SQL has a 64 KiB limit. Stdio uses one UTF-8 JSON-RPC message per line. Complete the `initialize` and `notifications/initialized` handshake before calling tools.
 
-Authenticated `notifications/cancelled` messages identify active work through `params.requestId`. Duplicate active request IDs fail instead of replacing work. Explicit cancellation, disable, grant revocation, and token replacement cancel MCP work. HTTP disconnect alone does not cancel a request.
+`notifications/cancelled` messages identify active work through `params.requestId`. Duplicate active request IDs fail instead of replacing work. Explicit cancellation, disable, and grant revocation cancel MCP work. Token replacement cancels HTTP work. HTTP disconnect alone does not cancel a request. Closing the stdio client ends work in its child process.
 
 Tool execution failures return `isError: true` with an error in `structuredContent`. Protocol and argument errors use JSON-RPC errors. SQL rejection messages identify the unsupported category without echoing SQL or credentials.
 

@@ -1,3 +1,4 @@
+import { writeFileSync } from "node:fs";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -108,8 +109,10 @@ it("reports a failed local launch save and retains the saved choice", async () =
 });
 
 it("copies local configuration with the actual executable path even when HTTP fails", async () => {
+  const fixtureExecutable = process.env.ESPLORO_STDIO_TEST_EXECUTABLE ?? executablePath;
   const user = userEvent.setup();
   const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fake.getMcpExecutablePath.mockResolvedValue(fixtureExecutable);
   fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, enabled: true, localLaunchEnabled: true, permittedConnectionIds: ["saved-profile"] });
   fake.getMcpStatus.mockResolvedValue({ state: "error", message: "Listener unavailable" });
   mount();
@@ -117,11 +120,14 @@ it("copies local configuration with the actual executable path even when HTTP fa
   const button = screen.getByRole("button", { name: "Copy local configuration" });
   await waitFor(() => expect(button).toHaveProperty("disabled", false));
   await user.click(button);
-  expect(JSON.parse(copy.mock.calls[0][0])).toEqual({
-    mcpServers: { esploro: { command: executablePath, args: ["mcp", "--stdio"] } },
+  const copied = copy.mock.calls[0][0];
+  expect(JSON.parse(copied)).toEqual({
+    mcpServers: { esploro: { command: fixtureExecutable, args: ["mcp", "--stdio"] } },
   });
   expect(fake.getMcpToken).not.toHaveBeenCalled();
   expect(await screen.findByText("Copied to clipboard.")).toBeDefined();
+  const configurationFile = process.env.ESPLORO_STDIO_TEST_CONFIGURATION;
+  if (configurationFile) writeFileSync(configurationFile, copied);
 });
 
 it("disables local configuration copying when MCP is disabled", async () => {

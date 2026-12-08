@@ -77,6 +77,15 @@ async fn verify_sdk_client(
     use tokio::io::{AsyncBufReadExt, BufReader};
 
     let ids = ["postgres", "mysql", "mariadb"];
+    let local_policy = PolicyStore::open(directory.join("mcp_policy.json"));
+    local_policy
+        .save(McpPolicy {
+            enabled: true,
+            local_launch_enabled: true,
+            permitted_connection_ids: vec!["postgres".into()],
+            ..Default::default()
+        })
+        .unwrap();
     tools
         .policy
         .save(McpPolicy {
@@ -109,7 +118,7 @@ async fn verify_sdk_client(
     let token_path = directory.join("sdk-token");
     let result = tokio::time::timeout(Duration::from_secs(120), async {
         input
-            .write_all(format!("{}\n", json!({"url":format!("http://{address}/mcp"),"token":"acceptance-token"})).as_bytes())
+            .write_all(format!("{}\n", json!({"url":format!("http://{address}/mcp"),"token":"acceptance-token","directory":directory})).as_bytes())
             .await?;
         while let Some(line) = output.next_line().await? {
             let command: Value = serde_json::from_str(&line)?;
@@ -122,6 +131,18 @@ async fn verify_sdk_client(
                         ..Default::default()
                     })?;
                 }
+                Some("stdio-grant") => {
+                    local_policy.update(|policy| {
+                        policy.permitted_connection_ids = ids.iter().map(|id| (*id).into()).collect();
+                    })?;
+                }
+                Some("stdio-revoke") => {
+                    let id = command["connectionId"].as_str().ok_or_else(|| io::Error::other("Missing profile ID to revoke"))?;
+                    local_policy.update(|policy| {
+                        policy.permitted_connection_ids.retain(|granted| granted != id);
+                    })?;
+                }
+                Some("stdio-disable") => local_policy.update(|policy| policy.enabled = false)?,
                 Some("lock") => {
                     if pg.is_some() || mysql.is_some() {
                         return Err(io::Error::other("Fixture lock already held").into());
@@ -150,7 +171,7 @@ async fn verify_sdk_client(
                         let sql = "SELECT c000 FROM t6_metadata.columns_page";
                         let active: i64 = if let Some(client) = &pg {
                             client.batch_execute("SELECT pg_stat_clear_snapshot()").await?;
-                            client.query_one("SELECT count(*) FROM pg_stat_activity WHERE query = $1 AND pid <> pg_backend_pid()", &[&sql]).await?.get(0)
+                            client.query_one("SELECT count(*) FROM pg_stat_activity WHERE query = $1 AND state = 'active' AND pid <> pg_backend_pid()", &[&sql]).await?.get(0)
                         } else if let Some(conn) = &mut mysql {
                             conn.exec_first("SELECT count(*) FROM information_schema.PROCESSLIST WHERE INFO = ? OR INFO LIKE ?", (sql, format!("% FOR {sql}"))).await?.unwrap()
                         } else {
@@ -305,7 +326,14 @@ async fn authenticated_http_tools_against_all_databases() {
                 }
             }
         }
-        let profile: ConnectionProfile = serde_json::from_value(json!({"id":id,"displayName":id,"driver":driver,"host":"127.0.0.1","port":1,"database":common::db_name_from_url(&url),"username":"acceptance","sslMode":"disable","createdAt":"","updatedAt":""})).unwrap();
+        let endpoint = tauri::Url::parse(&url).unwrap();
+        let profile: ConnectionProfile = serde_json::from_value(json!({
+            "id": id, "displayName": id, "driver": driver, "host": endpoint.host_str().unwrap(),
+            "port": endpoint.port().unwrap_or(if driver == "postgres" { 5432 } else { 3306 }),
+            "database": common::db_name_from_url(&url), "username": endpoint.username(),
+            "sslMode": "disable", "createdAt": "", "updatedAt": ""
+        }))
+        .unwrap();
         sessions.push((
             id.to_string(),
             SessionInfo {

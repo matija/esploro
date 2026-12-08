@@ -7,6 +7,7 @@ docker info >/dev/null 2>&1 || { echo 'Docker is not running. Start Docker or Co
 docker compose version >/dev/null
 project="esploro-mcp-$(uuidgen | tr '[:upper:]' '[:lower:]')"
 compose=(docker compose -p "$project" -f tools/mcp/compose.yml)
+scratch=$(mktemp -d)
 cleanup() {
   result=$?
   trap - EXIT INT TERM
@@ -14,6 +15,7 @@ cleanup() {
   "${compose[@]}" down --volumes --remove-orphans || result=1
   remaining=$(docker ps -aq --filter "label=com.docker.compose.project=$project") || result=1
   test -z "${remaining:-}" || result=1
+  rm -r "$scratch" || result=1
   exit "$result"
 }
 trap cleanup EXIT
@@ -26,13 +28,16 @@ export ESPLORO_TEST_MYSQL_URL="mysql://root:acceptance@127.0.0.1:$(port mysql 33
 export ESPLORO_TEST_MARIADB_URL="mysql://root:acceptance@127.0.0.1:$(port mariadb 3306)/acceptance"
 export ESPLORO_REQUIRE_DATABASES=1
 export ESPLORO_VERIFY_SDK=1
-node --input-type=module -e 'await import("@modelcontextprotocol/sdk/client/index.js")'
-cargo metadata --locked --format-version 1 --manifest-path Cargo.toml >/dev/null
+node --input-type=module -e 'await import("@modelcontextprotocol/sdk/client/stdio.js")'
+target_dir=$(cargo metadata --locked --format-version 1 --manifest-path Cargo.toml | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).target_directory')
+export ESPLORO_STDIO_TEST_EXECUTABLE="$target_dir/debug/examples/mcp_stdio_fixture"
+export ESPLORO_STDIO_TEST_CONFIGURATION="$scratch/local-mcp.json"
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets --features integration-db -- -D warnings
-cargo test --locked --workspace --features integration-db -- --nocapture
+cargo build --locked --features integration-db --example mcp_stdio_fixture
 npm run verify
+cargo test --locked --workspace --features integration-db -- --nocapture
 git diff --check
 npm run tauri -- build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
 test -x target/release/bundle/macos/Esploro.app/Contents/MacOS/esploro
-printf 'MCP acceptance passed with PostgreSQL, MySQL and MariaDB. Built %s/target/release/bundle/macos/Esploro.app\n' "$PWD"
+printf 'HTTP and stdio MCP acceptance passed with PostgreSQL, MySQL and MariaDB. Built %s/target/release/bundle/macos/Esploro.app\n' "$PWD"

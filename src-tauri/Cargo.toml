@@ -60,3 +60,8 @@ tauri = { version = "=2.11.1", features = ["test"] }
 # Gates src-tauri/tests/integration/: connects to real Postgres/MySQL from
 # env-provided URLs. Off by default so `cargo test` never needs a live DB.
 integration-db = []
+
+[[example]]
+name = "mcp_stdio_fixture"
+path = "tests/integration/stdio_fixture.rs"
+required-features = ["integration-db"]

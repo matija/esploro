@@ -128,6 +128,14 @@ fn run_with_stdio(
     result
 }
 
+#[cfg(feature = "integration-db")]
+pub fn run_fixture(
+    directory: PathBuf,
+    password: Arc<super::tools::PasswordLookup>,
+) -> Result<(), &'static str> {
+    run_with_stdio(directory, password)
+}
+
 fn read_frame(reader: &mut impl BufRead) -> Result<Option<Vec<u8>>, &'static str> {
     let mut frame = Vec::new();
     loop {

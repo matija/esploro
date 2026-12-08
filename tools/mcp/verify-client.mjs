@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { LATEST_PROTOCOL_VERSION } from '@modelcontextprotocol/sdk/types.js';
 
@@ -23,9 +25,14 @@ async function fixture(command, connectionId) {
   return result;
 }
 
-async function connect(url, token) {
+function createClient() {
   const client = new Client({ name: 'esploro-sdk-acceptance', version: '1.0.0' });
   clients.push(client);
+  return client;
+}
+
+async function connect(url, token) {
+  const client = createClient();
   const transport = new StreamableHTTPClientTransport(new URL(url), {
     requestInit: { headers: { Authorization: `Bearer ${token}` } },
   });
@@ -37,11 +44,119 @@ async function connect(url, token) {
   return client;
 }
 
+async function verifyTools(client) {
+  const tools = (await client.listTools({}, options)).tools;
+  assert.deepEqual(tools.map(tool => tool.name).sort(), ['execute_query', 'inspect_schema', 'list_connections']);
+  for (const tool of tools) assert.equal(tool.inputSchema.type, 'object');
+}
+
 async function call(client, name, args = {}) {
   const result = await client.callTool({ name, arguments: args }, undefined, options);
   assert.equal(result.isError, false, JSON.stringify(result));
   assert.deepEqual(JSON.parse(result.content[0].text), result.structuredContent.connections ?? result.structuredContent);
   return result.structuredContent;
+}
+
+async function verifyStdio(directory) {
+  const passwords = Object.fromEntries(databaseIds.map(id => [
+    id, decodeURIComponent(new URL(process.env[`ESPLORO_TEST_${id.toUpperCase()}_URL`]).password),
+  ]));
+  assert.ok(Object.values(passwords).every(Boolean), 'Expected passwords for the disposable profiles');
+  const assertNoPasswords = text => {
+    assert.ok(Object.values(passwords).every(password => !text.includes(password)), 'Fixture password leaked');
+  };
+  const copied = readFileSync(process.env.ESPLORO_STDIO_TEST_CONFIGURATION, 'utf8');
+  assertNoPasswords(copied);
+  const configuration = JSON.parse(copied);
+  assert.deepEqual(configuration, {
+    mcpServers: { esploro: { command: process.env.ESPLORO_STDIO_TEST_EXECUTABLE, args: ['mcp', '--stdio'] } },
+  });
+  const transport = new StdioClientTransport({
+    ...configuration.mcpServers.esploro,
+    env: {
+      ESPLORO_STDIO_FIXTURE_DIRECTORY: directory,
+      ESPLORO_STDIO_FIXTURE_PASSWORDS: JSON.stringify(passwords),
+    },
+    stderr: 'pipe',
+  });
+  const client = createClient();
+  const messages = [];
+  const errors = [];
+  let diagnostics = '';
+  let pid;
+  client.onerror = error => errors.push(error);
+  transport.stderr.setEncoding('utf8').on('data', chunk => { diagnostics += chunk; });
+  const start = transport.start.bind(transport);
+  transport.start = async () => {
+    const onmessage = transport.onmessage;
+    transport.onmessage = message => {
+      messages.push(message);
+      onmessage(message);
+    };
+    await start();
+    pid = transport.pid;
+  };
+  try {
+    await client.connect(transport, options);
+    assert.ok(pid > 0);
+    assert.equal(messages[0].result.protocolVersion, '2025-06-18');
+    assert.equal(client.getServerVersion().name, 'esploro');
+    assert.deepEqual(client.getServerCapabilities(), { tools: {} });
+    await verifyTools(client);
+    assert.deepEqual((await call(client, 'list_connections')).connections, [{ connectionId: 'postgres', label: 'postgres' }]);
+
+    const argumentsFor = (name, connectionId) => ({ connectionId, ...(name === 'execute_query' ? { sql: 'SELECT 1' } : {}) });
+    const unavailable = new Map();
+    for (const name of ['inspect_schema', 'execute_query']) {
+      const denied = await client.callTool({ name, arguments: argumentsFor(name, 'mysql') }, undefined, options);
+      const unknown = await client.callTool({ name, arguments: argumentsFor(name, 'missing') }, undefined, options);
+      assert.equal(denied.isError, true);
+      assert.match(denied.structuredContent.error, /Connection unavailable/);
+      assert.deepEqual(denied, unknown);
+      unavailable.set(name, denied);
+    }
+
+    await fixture('stdio-grant');
+    assert.deepEqual((await call(client, 'list_connections')).connections.map(entry => entry.connectionId).sort(), [...databaseIds].sort());
+    for (const connectionId of databaseIds) {
+      const { objects } = await call(client, 'inspect_schema', { connectionId, schema: 't6_metadata' });
+      assert.ok(objects.some(object => object.name === 'columns_page'));
+      const result = await call(client, 'execute_query', { connectionId, sql: 'SELECT 42 AS value' });
+      assert.deepEqual(result.columns, ['value']);
+      assert.deepEqual(result.rows, [[{ t: 'text', v: '42' }]]);
+      process.stderr.write(`Stdio SDK discovery, inspection and query passed: ${connectionId}\n`);
+    }
+
+    await fixture('lock', 'postgres');
+    const pending = client.callTool({
+      name: 'execute_query',
+      arguments: { connectionId: 'postgres', sql: 'SELECT c000 FROM t6_metadata.columns_page' },
+    }, undefined, options).then(result => ({ result }), error => ({ error }));
+    await fixture('active');
+    await fixture('stdio-revoke', 'postgres');
+    const { error } = await pending;
+    assert.equal(error?.code, -32800, 'Expected cancellation from the server after revocation');
+    await fixture('cancelled');
+    assert.deepEqual((await call(client, 'list_connections')).connections.map(entry => entry.connectionId).sort(), ['mariadb', 'mysql']);
+    assert.deepEqual(await client.callTool({
+      name: 'execute_query', arguments: argumentsFor('execute_query', 'postgres'),
+    }, undefined, options), unavailable.get('execute_query'));
+
+    await fixture('stdio-disable');
+    assert.deepEqual((await call(client, 'list_connections')).connections, []);
+    for (const [name, denied] of unavailable) {
+      assert.deepEqual(await client.callTool({ name, arguments: argumentsFor(name, 'mysql') }, undefined, options), denied);
+    }
+  } finally {
+    await client.close();
+    if (pid) assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' }, `Stdio child ${pid} remains running`);
+    assertNoPasswords(JSON.stringify(messages));
+    assertNoPasswords(diagnostics);
+    assertNoPasswords(errors.map(error => error.message).join('\n'));
+    assert.deepEqual(errors.map(error => error.message), []);
+  }
+  await fixture('unlock');
+  process.stderr.write('Stdio SDK launch, revocation, database cancellation, disable and child exit passed\n');
 }
 
 async function pages(client, args, key) {
@@ -71,11 +186,9 @@ async function pages(client, args, key) {
 }
 
 try {
-  const { url, token } = await receive();
+  const { url, token, directory } = await receive();
   const client = await connect(url, token);
-  const tools = (await client.listTools({}, options)).tools;
-  assert.deepEqual(tools.map(tool => tool.name).sort(), ['execute_query', 'inspect_schema', 'list_connections']);
-  for (const tool of tools) assert.equal(tool.inputSchema.type, 'object');
+  await verifyTools(client);
   assert.deepEqual((await call(client, 'list_connections')).connections, [{ connectionId: 'postgres', label: 'postgres' }]);
   for (const name of ['inspect_schema', 'execute_query']) {
     let expected;
@@ -127,7 +240,7 @@ try {
     await fixture('unlock');
     assert.deepEqual((await call(client, 'execute_query', { connectionId, sql: 'SELECT 42 AS acceptance' })).rows, rows);
     await call(client, 'inspect_schema', { connectionId });
-    process.stderr.write(`SDK acceptance passed: ${connectionId}\n`);
+    process.stderr.write(`HTTP SDK acceptance passed: ${connectionId}\n`);
   }
   await client.ping(options);
   const replacement = await fixture('replace');
@@ -135,6 +248,7 @@ try {
   await assert.rejects(connect(url, token), error => error.code === 401);
   const fresh = await connect(url, replacement.token);
   assert.deepEqual((await call(fresh, 'execute_query', { connectionId: 'postgres', sql: 'SELECT 42 AS acceptance' })).rows, [[{ t: 'text', v: '42' }]]);
+  await verifyStdio(directory);
   await Promise.all(clients.map(client => client.close()));
   await fixture('shutdown');
   process.stderr.write('SDK handshake, discovery, grants, pagination, results, errors, cancellation and token replacement passed\n');
