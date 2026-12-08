@@ -571,6 +571,13 @@ async fn authenticated_http_tools_against_all_databases() {
                 .1["error"]["code"],
             -32800
         );
+        let attempt = &tools.activity.history()[0];
+        assert_eq!(attempt.profile_id, id);
+        assert_eq!(attempt.sql, sql);
+        assert_eq!(
+            attempt.status,
+            esploro_lib::mcp::activity::ActivityStatus::Interrupted
+        );
         let until = tokio::time::Instant::now() + Duration::from_secs(8);
         loop {
             let active: i64 = if let Some(conn) = &pg_blocker {

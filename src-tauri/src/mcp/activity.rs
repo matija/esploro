@@ -183,6 +183,21 @@ impl ActivityStore {
         })
     }
 
+    pub(crate) fn interrupt(&self, id: &str, duration_ms: u64) {
+        let _ = self.update(|entries| {
+            if let Some(entry) = entries.iter_mut().find(|entry| entry.id == id) {
+                entry.duration_ms = Some(duration_ms);
+                entry.status = ActivityStatus::Interrupted;
+                entry.error = Some(ActivityError {
+                    kind: "Interrupted".into(),
+                    message: "Request cancelled".into(),
+                    code: None,
+                    position: None,
+                });
+            }
+        });
+    }
+
     pub fn clear(&self) -> Result<(), AppError> {
         self.update(Vec::clear)
     }

@@ -155,6 +155,23 @@ pub async fn call(
     call_until(state, name, arguments, deadline).await
 }
 
+struct QueryAttempt<'a> {
+    state: &'a ToolState,
+    id: Option<String>,
+    started: std::time::Instant,
+}
+
+impl Drop for QueryAttempt<'_> {
+    fn drop(&mut self) {
+        if let Some(id) = &self.id {
+            self.state
+                .activity
+                .interrupt(id, self.started.elapsed().as_millis() as u64);
+            self.state.notify_activity();
+        }
+    }
+}
+
 async fn call_until(
     state: Option<&ToolState>,
     name: &str,
@@ -181,7 +198,12 @@ async fn call_until(
             activity = state
                 .activity
                 .begin(id, label, arguments["sql"].as_str().unwrap())
-                .ok();
+                .ok()
+                .map(|id| QueryAttempt {
+                    state,
+                    id: Some(id),
+                    started,
+                });
             state.notify_activity();
         }
         let profiles = profiles?;
@@ -209,11 +231,13 @@ async fn call_until(
         }
     }
     .await;
-    if let (Some(state), Some(id)) = (state, activity) {
-        let _ = state
+    if let Some(mut attempt) = activity {
+        let id = attempt.id.take().unwrap();
+        let _ = attempt
+            .state
             .activity
             .finish(&id, started.elapsed().as_millis() as u64, &result);
-        state.notify_activity();
+        attempt.state.notify_activity();
     }
     Ok(match result {
         Ok(value) => {

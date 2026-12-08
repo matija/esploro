@@ -49,67 +49,26 @@ where
     Ok(Request::from_parts(parts, body))
 }
 
-pub const PROTOCOL_VERSION: &str = "2025-06-18";
-
-type RequestKey = (String, String);
-#[derive(Default)]
-struct Requests {
-    active: std::collections::HashMap<RequestKey, tokio::sync::watch::Sender<bool>>,
-    stopped: std::collections::HashSet<String>,
-}
-
-static ACTIVE: std::sync::LazyLock<std::sync::Mutex<Requests>> =
-    std::sync::LazyLock::new(Default::default);
-
-pub(crate) fn admit_token(token: &str) {
-    ACTIVE.lock().unwrap().stopped.remove(token);
-}
-
-struct ActiveRequest(RequestKey);
-
-impl Drop for ActiveRequest {
-    fn drop(&mut self) {
-        ACTIVE.lock().unwrap().active.remove(&self.0);
-    }
-}
-
-pub(crate) fn cancel_token(token: &str) {
-    let mut requests = ACTIVE.lock().unwrap();
-    requests.stopped.insert(token.into());
-    for ((owner, _), signal) in requests.active.iter() {
-        if owner == token {
-            signal.send_replace(true);
-        }
-    }
-}
-
-fn cancel_request(token: &str, id: &serde_json::Value) {
-    if let Some(signal) = ACTIVE
-        .lock()
-        .unwrap()
-        .active
-        .get(&(token.into(), id.to_string()))
-    {
-        signal.send_replace(true);
-    }
-}
+pub use super::dispatch::PROTOCOL_VERSION;
+use super::dispatch::{self, Caller, Outcome};
+use std::sync::Arc;
 
 pub async fn handle<B: Body>(request: Request<B>, token: &str) -> http::Response<Vec<u8>>
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    handle_with_tools(request, token, None).await
+    handle_with_tools(request, token, &Arc::default(), None).await
 }
 
-pub async fn handle_with_tools<B: Body>(
+pub(crate) async fn handle_with_tools<B: Body>(
     request: Request<B>,
     token: &str,
-    tools: Option<&std::sync::Arc<super::tools::ToolState>>,
+    caller: &Arc<Caller>,
+    tools: Option<&Arc<super::tools::ToolState>>,
 ) -> http::Response<Vec<u8>>
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    use serde_json::{json, Value};
     let request = match guard(request, token).await {
         Ok(request) => request,
         Err(status) => {
@@ -174,126 +133,25 @@ where
     {
         return response(StatusCode::BAD_REQUEST, None);
     }
-    let message: Value = match serde_json::from_slice(request.body()) {
+    let message = match dispatch::parse(request.body()) {
         Ok(message) => message,
-        Err(_) => return rpc_error(StatusCode::BAD_REQUEST, Value::Null, -32700, "Parse error"),
+        Err(error) => return response(StatusCode::BAD_REQUEST, Some(error)),
     };
-    let id = message.get("id").cloned();
-    let valid_id = id
-        .as_ref()
-        .is_none_or(|id| id.is_string() || id.as_i64().is_some() || id.as_u64().is_some());
-    let method = message.get("method").and_then(Value::as_str);
-    if !message.is_object()
-        || message["jsonrpc"] != "2.0"
-        || !valid_id
-        || method.is_none()
-        || message.get("result").is_some()
-        || message.get("error").is_some()
-        || message
-            .get("params")
-            .is_some_and(|params| !params.is_object())
-    {
-        return rpc_error(
-            StatusCode::BAD_REQUEST,
-            Value::Null,
-            -32600,
-            "Invalid Request",
-        );
-    }
-    let method = method.unwrap();
-    if method != "initialize" && !headers.contains_key("mcp-protocol-version") {
+    if message.method() != "initialize" && !headers.contains_key("mcp-protocol-version") {
         return response(StatusCode::BAD_REQUEST, None);
     }
-    if id.is_none() {
-        if method == "initialize" {
-            return rpc_error(
-                StatusCode::BAD_REQUEST,
-                Value::Null,
-                -32600,
-                "Invalid Request",
-            );
-        }
-        if method == "notifications/cancelled" {
-            if let Some(request_id) = message["params"].get("requestId") {
-                cancel_request(token, request_id);
-            }
-        }
-        return response(StatusCode::ACCEPTED, None);
+    match dispatch::dispatch(message, caller, tools).await {
+        Outcome::Response(message) => response(
+            if message["id"].is_null() {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::OK
+            },
+            Some(message),
+        ),
+        Outcome::Notification => response(StatusCode::ACCEPTED, None),
+        Outcome::Stopped => response(StatusCode::UNAUTHORIZED, None),
     }
-    let id = id.unwrap();
-    let key = (token.to_string(), id.to_string());
-    let (signal, cancelled) = tokio::sync::watch::channel(false);
-    {
-        let mut active = ACTIVE.lock().unwrap();
-        if active.stopped.contains(token) {
-            return response(StatusCode::UNAUTHORIZED, None);
-        }
-        if active.active.contains_key(&key) {
-            return rpc_error(StatusCode::OK, id, -32600, "Duplicate active request ID");
-        }
-        active.active.insert(key.clone(), signal);
-    }
-    let active = ActiveRequest(key);
-    let params = &message["params"];
-    let result = match method {
-        "initialize" => {
-            if !params["protocolVersion"].is_string()
-                || !params["capabilities"].is_object()
-                || !params["clientInfo"]["name"].is_string()
-                || !params["clientInfo"]["version"].is_string()
-            {
-                return rpc_error(StatusCode::OK, id, -32602, "Invalid params");
-            }
-            json!({"protocolVersion": PROTOCOL_VERSION, "capabilities": {"tools": {}},
-                "serverInfo": {"name": "esploro", "version": env!("CARGO_PKG_VERSION")}})
-        }
-        "ping" => json!({}),
-        "tools/list" => {
-            if params
-                .get("cursor")
-                .is_some_and(|cursor| !cursor.is_string())
-            {
-                return rpc_error(StatusCode::OK, id, -32602, "Invalid params");
-            }
-            json!({"tools": super::tools::definitions()})
-        }
-        "tools/call" => {
-            let Some(name) = params["name"].as_str() else {
-                return rpc_error(StatusCode::OK, id, -32602, "Invalid params");
-            };
-            let arguments = params
-                .get("arguments")
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            let tools = tools.cloned();
-            let name = name.to_string();
-            let work = tokio::spawn(async move {
-                let _active = active;
-                super::tools::call_cancellable(tools.as_deref(), &name, &arguments, cancelled).await
-            });
-            match work.await {
-                Ok(Ok(result)) => result,
-                Ok(Err(error)) => {
-                    return rpc_error(
-                        StatusCode::OK,
-                        id,
-                        if error == "Request cancelled" {
-                            -32800
-                        } else {
-                            -32602
-                        },
-                        error,
-                    )
-                }
-                Err(_) => return rpc_error(StatusCode::OK, id, -32603, "Request failed"),
-            }
-        }
-        _ => return rpc_error(StatusCode::OK, id, -32601, "Method not found"),
-    };
-    response(
-        StatusCode::OK,
-        Some(json!({"jsonrpc": "2.0", "id": id, "result": result})),
-    )
 }
 
 fn response(status: StatusCode, body: Option<serde_json::Value>) -> http::Response<Vec<u8>> {
@@ -307,20 +165,6 @@ fn response(status: StatusCode, body: Option<serde_json::Value>) -> http::Respon
                 .unwrap_or_default(),
         )
         .unwrap()
-}
-
-fn rpc_error(
-    status: StatusCode,
-    id: serde_json::Value,
-    code: i32,
-    message: &str,
-) -> http::Response<Vec<u8>> {
-    response(
-        status,
-        Some(
-            serde_json::json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}),
-        ),
-    )
 }
 
 #[cfg(test)]

@@ -50,7 +50,6 @@ impl<L> McpLifecycle<L> {
         match token {
             Ok(token) => {
                 inner.token = Some(token.clone());
-                super::transport::admit_token(&token);
                 match bind(token).await {
                     Ok(listener) => {
                         inner.listener = Some(listener);
@@ -79,9 +78,6 @@ impl<L> McpLifecycle<L> {
     async fn stop(&self) -> Option<L> {
         let mut inner = self.inner.lock().await;
         inner.status = McpStatus::Stopped;
-        if let Some(token) = &inner.token {
-            super::transport::cancel_token(token);
-        }
         inner.token = None;
         inner.listener.take()
     }
@@ -330,6 +326,7 @@ mod tests {
                 .await;
             let worker_tools = desktop_tools(app.handle().clone()).unwrap();
             let worker_token = token.clone();
+            let caller = state.inner.lock().await.listener.as_ref().unwrap().caller();
             let work = tokio::spawn(async move {
                 let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect_schema","arguments":{"connectionId":"saved"}}}).to_string();
                 let request = http::Request::post("/mcp")
@@ -343,6 +340,7 @@ mod tests {
                 super::super::transport::handle_with_tools(
                     request,
                     &worker_token,
+                    &caller,
                     Some(&worker_tools),
                 )
                 .await

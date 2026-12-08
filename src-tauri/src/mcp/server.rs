@@ -63,6 +63,7 @@ impl AsyncWrite for TimedSocket {
 
 pub struct McpListener {
     stop: Option<oneshot::Sender<()>>,
+    caller: Arc<super::dispatch::Caller>,
     task: JoinHandle<io::Result<()>>,
 }
 
@@ -75,6 +76,8 @@ impl McpListener {
         let listener = TcpListener::bind(address).await.map_err(|error| {
             io::Error::new(error.kind(), format!("Cannot bind MCP listener at {address}: {error}. Stop the process using this port and retry; MCP will not use another port."))
         })?;
+        let caller: Arc<super::dispatch::Caller> = Arc::default();
+        let worker_caller = caller.clone();
         let token = Arc::new(token);
         let (stop, mut stopped) = oneshot::channel();
         let task = tokio::spawn(async move {
@@ -95,6 +98,7 @@ impl McpListener {
                         };
                         let token = token.clone();
                         let tools = tools.clone();
+                        let caller = worker_caller.clone();
                         connections.spawn(async move {
                             let _permit = permit;
                             let (deadline, mut changes) = watch::channel(Some((Instant::now() + Duration::from_secs(5), false)));
@@ -104,8 +108,9 @@ impl McpListener {
                                 let deadline = deadline.clone();
                                 let token = token.clone();
                                 let tools = tools.clone();
+                                let caller = caller.clone();
                                 async move {
-                                    let response = super::transport::handle_with_tools(request, &token, tools.as_ref()).await
+                                    let response = super::transport::handle_with_tools(request, &token, &caller, tools.as_ref()).await
                                         .map(|body| Full::new(hyper::body::Bytes::from(body)));
                                     deadline.send_replace(Some((Instant::now() + Duration::from_secs(15), true)));
                                     Ok::<_, Infallible>(response)
@@ -131,14 +136,21 @@ impl McpListener {
                     }
                 }
             };
+            worker_caller.stop();
             drop(listener);
             connections.shutdown().await;
             result
         });
         Ok(Self {
             stop: Some(stop),
+            caller,
             task,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn caller(&self) -> Arc<super::dispatch::Caller> {
+        self.caller.clone()
     }
 
     pub async fn shutdown(mut self) -> io::Result<()> {
@@ -161,6 +173,7 @@ impl McpListener {
 
 impl Drop for McpListener {
     fn drop(&mut self) {
+        self.caller.stop();
         self.task.abort();
     }
 }
