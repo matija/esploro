@@ -106,9 +106,13 @@ fn desktop_tools<R: tauri::Runtime>(
 
 async fn bind_desktop(token: String, app: tauri::AppHandle) -> Result<McpListener, String> {
     let tools = desktop_tools(app).map_err(|error| error.to_string())?;
-    McpListener::bind_at("127.0.0.1:19482".parse().unwrap(), token, Some(tools))
-        .await
-        .map_err(|error| error.to_string())
+    McpListener::bind_at(
+        super::transport::DESKTOP_HOST.parse().unwrap(),
+        token,
+        Some(tools),
+    )
+    .await
+    .map_err(|error| error.to_string())
 }
 
 impl McpLifecycle {
@@ -183,9 +187,9 @@ pub async fn set_mcp_enabled(
     let _transition = state.transition.lock().await;
     state.stop_listener().await;
     let store = app.state::<Arc<super::policy::PolicyStore>>();
-    let mut policy = store.get();
-    policy.enabled = enabled;
-    store.save(policy).map_err(|error| error.to_string())?;
+    store
+        .update(|policy| policy.enabled = enabled)
+        .map_err(|error| error.to_string())?;
     state.start_enabled(app.clone()).await;
     Ok(())
 }
@@ -200,11 +204,22 @@ pub async fn set_mcp_grants(
     let _transition = state.transition.lock().await;
     state.stop_listener().await;
     let store = app.state::<Arc<super::policy::PolicyStore>>();
-    let mut policy = store.get();
-    policy.permitted_connection_ids = permitted_connection_ids;
-    store.save(policy).map_err(|error| error.to_string())?;
+    store
+        .update(|policy| policy.permitted_connection_ids = permitted_connection_ids)
+        .map_err(|error| error.to_string())?;
     state.start_enabled(app.clone()).await;
     Ok(())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn set_mcp_local_launch_enabled(
+    store: tauri::State<'_, Arc<super::policy::PolicyStore>>,
+    enabled: bool,
+) -> Result<(), String> {
+    store
+        .update(|policy| policy.local_launch_enabled = enabled)
+        .map_err(|error| error.to_string())
 }
 
 #[tauri::command]
@@ -276,6 +291,7 @@ mod tests {
         use http_body_util::Full;
         use serde_json::json;
         use tauri::Manager;
+        let _guard = crate::mcp::CANCELLATION_TESTS.lock().await;
         for transition in ["disable", "revoke", "replace"] {
             let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
             let mut context = tauri::test::mock_context(tauri::test::noop_assets());
@@ -340,6 +356,7 @@ mod tests {
                 super::super::transport::handle_with_tools(
                     request,
                     &worker_token,
+                    super::super::transport::DESKTOP_HOST,
                     &caller,
                     Some(&worker_tools),
                 )
@@ -390,7 +407,8 @@ mod tests {
         let mut policy = store.get();
         policy.enabled = true;
         policy.permitted_connection_ids = vec!["saved".into()];
-        store.save(policy.clone()).unwrap();
+        store.save(policy).unwrap();
+        let mut policy = store.get();
         let conflict = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = conflict.local_addr().unwrap();
         assert!(state.prepare(store.get().enabled).await);
@@ -425,9 +443,9 @@ mod tests {
             drop(released);
         }
         policy.enabled = false;
-        store.save(policy.clone()).unwrap();
+        store.save(policy).unwrap();
         let restarted = super::super::policy::PolicyStore::open(path);
-        assert_eq!(restarted.get(), policy);
+        assert_eq!(restarted.get(), store.get());
         assert!(!state.prepare(restarted.get().enabled).await);
         std::fs::remove_dir_all(directory).unwrap();
     }

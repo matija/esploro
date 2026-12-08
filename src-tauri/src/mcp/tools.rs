@@ -2,7 +2,11 @@ use crate::{commands::connections, AppError, ConnectionProfile, DriverSession, S
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 
-use super::{activity::ActivityStore, policy::PolicyStore};
+use super::{
+    activity::ActivityStore,
+    local::LocalRequest,
+    policy::{McpPolicy, PolicyStore},
+};
 
 type PasswordLookup = dyn Fn(&str) -> Result<String, AppError> + Send + Sync;
 type ActivityChanged = dyn Fn(&ActivityStore) + Send + Sync;
@@ -17,18 +21,27 @@ pub struct ToolState {
 }
 
 impl ToolState {
-    async fn driver(&self, profile: &ConnectionProfile) -> Result<DriverSession, AppError> {
+    fn policy(&self, local: Option<&LocalRequest>) -> McpPolicy {
+        local.map_or_else(|| self.policy.get(), LocalRequest::policy)
+    }
+
+    async fn driver(
+        &self,
+        profile: &ConnectionProfile,
+        local: Option<&LocalRequest>,
+    ) -> Result<DriverSession, AppError> {
+        let sessions = local.map_or(self.sessions.as_ref(), LocalRequest::sessions);
         let id = &profile.id;
-        authorize(&self.policy, id)?;
-        let session = connections::ensure_session(profile, &self.sessions, |id| {
-            authorize(&self.policy, id)?;
+        authorize(&self.policy(local), id)?;
+        let session = connections::ensure_session(profile, sessions, |id| {
+            authorize(&self.policy(local), id)?;
             let password = (self.password)(id)?;
-            authorize(&self.policy, id)?;
+            authorize(&self.policy(local), id)?;
             Ok(password)
         })
         .await?;
-        let sessions = self.sessions.lock().await;
-        authorize(&self.policy, id)?;
+        let sessions = sessions.lock().await;
+        authorize(&self.policy(local), id)?;
         sessions
             .get(&session)
             .map(|info| info.driver.clone())
@@ -42,7 +55,7 @@ impl ToolState {
     }
 }
 
-fn authorize(policy: &PolicyStore, id: &str) -> Result<(), AppError> {
+fn authorize(policy: &McpPolicy, id: &str) -> Result<(), AppError> {
     if policy.permits(id) {
         Ok(())
     } else {
@@ -64,7 +77,7 @@ pub fn definitions() -> Value {
     ])
 }
 
-fn discovery(profiles: &[ConnectionProfile], policy: &PolicyStore) -> Value {
+fn discovery(profiles: &[ConnectionProfile], policy: &McpPolicy) -> Value {
     Value::Array(
         profiles
             .iter()
@@ -78,21 +91,22 @@ async fn inspect(
     profiles: &[ConnectionProfile],
     arguments: &Value,
     state: &ToolState,
+    local: Option<&LocalRequest>,
 ) -> Result<Value, AppError> {
     let request =
         super::inspect::Request::parse(arguments).map_err(|e| AppError::Validation(e.into()))?;
     let id = arguments["connectionId"].as_str().unwrap();
-    authorize(&state.policy, id)?;
+    authorize(&state.policy(local), id)?;
     let profile = profiles
         .iter()
         .find(|p| p.id == id)
         .ok_or_else(unavailable)?;
     let result = async {
-        let driver = state.driver(profile).await?;
+        let driver = state.driver(profile, local).await?;
         request.execute(&driver).await
     }
     .await;
-    authorize(&state.policy, id)?;
+    authorize(&state.policy(local), id)?;
     result.map_err(|error| {
         AppError::Connection(format!("Cannot inspect connection {id}: {error}. Check the database availability and host/port settings."))
     })
@@ -103,18 +117,46 @@ pub(crate) async fn call_cancellable(
     name: &str,
     arguments: &Value,
     mut cancelled: tokio::sync::watch::Receiver<bool>,
+    local: Option<&LocalRequest>,
 ) -> Result<Value, &'static str> {
     tokio::select! {
         biased;
         _ = cancelled.changed() => Err("Request cancelled"),
-        result = call(state, name, arguments) => result,
+        _ = async {
+            match local {
+                Some(local) => local.cancelled().await,
+                None => std::future::pending().await,
+            }
+        } => Err("Request cancelled"),
+        result = call_with_policy(state, name, arguments, local) => {
+            if local.is_some_and(LocalRequest::is_cancelled) {
+                Err("Request cancelled")
+            } else {
+                result
+            }
+        },
     }
 }
 
-pub async fn call(
+#[cfg(test)]
+async fn call(
     state: Option<&ToolState>,
     name: &str,
     arguments: &Value,
+) -> Result<Value, &'static str> {
+    call_with_policy(state, name, arguments, None).await
+}
+
+fn tool_error(error: AppError) -> Value {
+    let text = error.to_string();
+    json!({"content":[{"type":"text","text":text}],"structuredContent":{"error":text,"retryable":text.starts_with("busy:")},"isError":true})
+}
+
+async fn call_with_policy(
+    state: Option<&ToolState>,
+    name: &str,
+    arguments: &Value,
+    local: Option<&LocalRequest>,
 ) -> Result<Value, &'static str> {
     let deadline = tokio::time::Instant::now() + super::QUERY_TIMEOUT;
     let valid = arguments.as_object().is_some_and(|args| match name {
@@ -137,22 +179,22 @@ pub async fn call(
         return Err("Unknown tool or invalid arguments");
     }
     if state.is_some() && matches!(name, "inspect_schema" | "execute_query") {
-        return Ok(
-            match super::database_request(deadline, async |deadline| {
-                call_until(state, name, arguments, deadline)
-                    .await
-                    .map_err(|e| AppError::Validation(e.into()))
-            })
-            .await
+        if let Some(local) = local {
+            if let Err(error) =
+                authorize(&local.policy(), arguments["connectionId"].as_str().unwrap())
             {
-                Ok(value) => value,
-                Err(error) => {
-                    json!({"content":[{"type":"text","text":error.to_string()}],"structuredContent":{"error":error.to_string(),"retryable":error.to_string().starts_with("busy:")},"isError":true})
-                }
-            },
-        );
+                return Ok(tool_error(error));
+            }
+        }
+        return Ok(super::database_request(deadline, async |deadline| {
+            call_until(state, name, arguments, deadline, local)
+                .await
+                .map_err(|e| AppError::Validation(e.into()))
+        })
+        .await
+        .unwrap_or_else(tool_error));
     }
-    call_until(state, name, arguments, deadline).await
+    call_until(state, name, arguments, deadline, local).await
 }
 
 struct QueryAttempt<'a> {
@@ -177,15 +219,18 @@ async fn call_until(
     name: &str,
     arguments: &Value,
     deadline: tokio::time::Instant,
+    local: Option<&LocalRequest>,
 ) -> Result<Value, &'static str> {
     let mut activity = None;
     let started = std::time::Instant::now();
     let result = async {
         let state =
             state.ok_or_else(|| AppError::Connection("Application is unavailable".into()))?;
-        let policy = &state.policy;
+        let policy = state.policy(local);
         if name != "list_connections" {
-            authorize(policy, arguments["connectionId"].as_str().unwrap())?;
+            authorize(&policy, arguments["connectionId"].as_str().unwrap())?;
+        } else if local.is_some() && !policy.enabled {
+            return Ok(json!([]));
         }
         let profiles = connections::load_profiles(&state.directory).await;
         if name == "execute_query" {
@@ -208,7 +253,7 @@ async fn call_until(
         }
         let profiles = profiles?;
         match name {
-            "list_connections" => Ok(discovery(&profiles, policy)),
+            "list_connections" => Ok(discovery(&profiles, &state.policy(local))),
             "execute_query" => {
                 let id = arguments["connectionId"].as_str().unwrap();
                 let profile = profiles
@@ -223,11 +268,11 @@ async fn call_until(
                     },
                 )
                 .map_err(AppError::Validation)?;
-                let driver = state.driver(profile).await?;
+                let driver = state.driver(profile, local).await?;
                 super::query::execute_until(&driver, arguments["sql"].as_str().unwrap(), deadline)
                     .await
             }
-            _ => inspect(&profiles, arguments, state).await,
+            _ => inspect(&profiles, arguments, state, local).await,
         }
     }
     .await;
@@ -243,9 +288,7 @@ async fn call_until(
         Ok(value) => {
             json!({"content":[{"type":"text","text":value.to_string()}],"structuredContent": if name == "list_connections" { json!({"connections":value}) } else { value },"isError":false})
         }
-        Err(error) => {
-            json!({"content":[{"type":"text","text":error.to_string()}],"structuredContent":{"error":error.to_string(),"retryable":error.to_string().starts_with("busy:")},"isError":true})
-        }
+        Err(error) => tool_error(error),
     })
 }
 
@@ -350,6 +393,7 @@ mod tests {
                 std::slice::from_ref(&profile),
                 &json!({"connectionId":profile.id}),
                 &state,
+                None,
             )
             .await
             .unwrap_err()
@@ -405,6 +449,7 @@ mod tests {
                 std::slice::from_ref(&profile),
                 &json!({"connectionId":profile.id}),
                 &state,
+                None,
             )
             .await
             .unwrap_err()

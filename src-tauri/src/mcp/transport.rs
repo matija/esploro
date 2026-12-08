@@ -4,6 +4,8 @@ use http_body::Body;
 use http_body_util::{BodyExt, Limited};
 use subtle::ConstantTimeEq;
 
+pub(super) const DESKTOP_HOST: &str = "127.0.0.1:19482";
+
 pub async fn guard<B: Body>(
     request: Request<B>,
     token: &str,
@@ -11,9 +13,20 @@ pub async fn guard<B: Body>(
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
+    guard_host(request, token, DESKTOP_HOST).await
+}
+
+async fn guard_host<B: Body>(
+    request: Request<B>,
+    token: &str,
+    host: &str,
+) -> Result<Request<Vec<u8>>, StatusCode>
+where
+    B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+{
     let headers = request.headers();
     let mut hosts = headers.get_all(header::HOST).iter();
-    if hosts.next().map(|host| host.as_bytes()) != Some(b"127.0.0.1:19482")
+    if hosts.next().map(|value| value.as_bytes()) != Some(host.as_bytes())
         || hosts.next().is_some()
         || headers.contains_key(header::ORIGIN)
     {
@@ -57,19 +70,20 @@ pub async fn handle<B: Body>(request: Request<B>, token: &str) -> http::Response
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    handle_with_tools(request, token, &Arc::default(), None).await
+    handle_with_tools(request, token, DESKTOP_HOST, &Arc::default(), None).await
 }
 
 pub(crate) async fn handle_with_tools<B: Body>(
     request: Request<B>,
     token: &str,
+    host: &str,
     caller: &Arc<Caller>,
     tools: Option<&Arc<super::tools::ToolState>>,
 ) -> http::Response<Vec<u8>>
 where
     B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
 {
-    let request = match guard(request, token).await {
+    let request = match guard_host(request, token, host).await {
         Ok(request) => request,
         Err(status) => {
             let mut result = response(status, None);

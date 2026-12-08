@@ -123,6 +123,15 @@ pub(crate) async fn dispatch(
     caller: &Arc<Caller>,
     tools: Option<&Arc<super::tools::ToolState>>,
 ) -> Outcome {
+    dispatch_with_policy(message, caller, tools, None).await
+}
+
+pub(super) async fn dispatch_with_policy(
+    message: Message,
+    caller: &Arc<Caller>,
+    tools: Option<&Arc<super::tools::ToolState>>,
+    local: Option<super::local::LocalRequest>,
+) -> Outcome {
     let method = message.method();
     let message = &message.0;
     let id = message.get("id").cloned();
@@ -176,7 +185,14 @@ pub(crate) async fn dispatch(
             let name = name.to_string();
             let work = tokio::spawn(async move {
                 let _active = active;
-                super::tools::call_cancellable(tools.as_deref(), &name, &arguments, cancelled).await
+                super::tools::call_cancellable(
+                    tools.as_deref(),
+                    &name,
+                    &arguments,
+                    cancelled,
+                    local.as_ref(),
+                )
+                .await
             });
             match work.await {
                 Ok(Ok(result)) => result,

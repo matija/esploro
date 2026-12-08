@@ -12,6 +12,7 @@ export const commands = {
 	getMcpPolicy: () => __TAURI_INVOKE<McpPolicy>("get_mcp_policy"),
 	setMcpEnabled: (enabled: boolean) => __TAURI_INVOKE<null>("set_mcp_enabled", { enabled }),
 	setMcpGrants: (permittedConnectionIds: string[]) => __TAURI_INVOKE<null>("set_mcp_grants", { permittedConnectionIds }),
+	setMcpLocalLaunchEnabled: (enabled: boolean) => __TAURI_INVOKE<null>("set_mcp_local_launch_enabled", { enabled }),
 	retryMcp: () => __TAURI_INVOKE<null>("retry_mcp"),
 	replaceMcpToken: () => __TAURI_INVOKE<null>("replace_mcp_token"),
 	getMcpEndpoint: () => __TAURI_INVOKE<string>("get_mcp_endpoint"),
@@ -257,6 +258,8 @@ export type McpPolicy = {
 	version: number,
 	enabled?: boolean,
 	permittedConnectionIds?: string[],
+	localLaunchEnabled?: boolean,
+	revision?: string | null,
 };
 
 export type McpStatus = { state: "starting" } | { state: "running" } | { state: "error"; message: string } | { state: "stopped" };

@@ -12,13 +12,13 @@ use serde_json::{json, Value};
 use std::{net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
 };
 
 async fn request(address: SocketAddr, token: &str, message: Value) -> (u16, Value) {
     let body = message.to_string();
     let mut socket = TcpStream::connect(address).await.unwrap();
-    socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     let mut response = String::new();
     tokio::time::timeout(
         Duration::from_secs(40),
@@ -87,7 +87,6 @@ async fn verify_sdk_client(
         .unwrap();
     server.shutdown().await.unwrap();
     assert!(TcpStream::connect(address).await.is_err());
-    let address = "127.0.0.1:19482".parse().unwrap();
     let mut listener = Some(
         McpListener::bind_at(address, "acceptance-token".into(), Some(tools.clone()))
             .await
@@ -219,16 +218,14 @@ async fn verify_sdk_client(
 
 #[tokio::test]
 async fn listener_replacement_rejects_old_token_and_closes_keep_alive() {
-    let reservation = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = reservation.local_addr().unwrap();
-    drop(reservation);
-    let listener = McpListener::bind_at(address, "old".into(), None)
+    let listener = McpListener::bind_at("127.0.0.1:0".parse().unwrap(), "old".into(), None)
         .await
         .unwrap();
+    let address = listener.local_addr();
     let mut socket = TcpStream::connect(address).await.unwrap();
     let message = json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}});
     let body = message.to_string();
-    socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer old\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer old\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     let mut response = vec![0; 8192];
     let count = tokio::time::timeout(Duration::from_secs(3), socket.read(&mut response))
         .await
@@ -332,12 +329,14 @@ async fn authenticated_http_tools_against_all_databases() {
         serde_json::to_vec(&profiles).unwrap(),
     )
     .unwrap();
-    let reserved = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let address = reserved.local_addr().unwrap();
-    drop(reserved);
-    let server = McpListener::bind_at(address, "acceptance-token".into(), Some(tools.clone()))
-        .await
-        .unwrap();
+    let server = McpListener::bind_at(
+        "127.0.0.1:0".parse().unwrap(),
+        "acceptance-token".into(),
+        Some(tools.clone()),
+    )
+    .await
+    .unwrap();
+    let address = server.local_addr();
     let message = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_connections","arguments":{}}});
     assert_eq!(request(address, "wrong", message.clone()).await.0, 401);
     assert_eq!(request(address, "", message).await.0, 401);
@@ -384,6 +383,13 @@ async fn authenticated_http_tools_against_all_databases() {
         filtered["structuredContent"]["connections"],
         json!([{"connectionId":"postgres","label":"postgres"}])
     );
+    for enabled in [true, false] {
+        tools
+            .policy
+            .update(|policy| policy.local_launch_enabled = enabled)
+            .unwrap();
+        assert_eq!(call(address, "list_connections", json!({})).await, filtered);
+    }
     for name in ["inspect_schema", "execute_query"] {
         let mut expected = None;
         for id in ["mysql", "mariadb", "missing"] {
@@ -449,7 +455,7 @@ async fn authenticated_http_tools_against_all_databases() {
     let disconnected = json!({"jsonrpc":"2.0","id":"disconnected","method":"tools/call","params":{"name":"inspect_schema","arguments":{"connectionId":"postgres"}}});
     let mut socket = TcpStream::connect(address).await.unwrap();
     let body = disconnected.to_string();
-    socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer acceptance-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+    socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer acceptance-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
     tokio::time::sleep(Duration::from_millis(250)).await;
     drop(socket);
     assert_eq!(
@@ -462,7 +468,7 @@ async fn authenticated_http_tools_against_all_databases() {
         json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"disconnected"}}),
     ] {
         let body = message.to_string();
-        keep_alive.write_all(format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer acceptance-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        keep_alive.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer acceptance-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         let mut bytes = vec![0; 4096];
         let size = tokio::time::timeout(Duration::from_secs(2), keep_alive.read(&mut bytes))
             .await

@@ -62,6 +62,7 @@ impl AsyncWrite for TimedSocket {
 }
 
 pub struct McpListener {
+    address: SocketAddr,
     stop: Option<oneshot::Sender<()>>,
     caller: Arc<super::dispatch::Caller>,
     task: JoinHandle<io::Result<()>>,
@@ -76,6 +77,8 @@ impl McpListener {
         let listener = TcpListener::bind(address).await.map_err(|error| {
             io::Error::new(error.kind(), format!("Cannot bind MCP listener at {address}: {error}. Stop the process using this port and retry; MCP will not use another port."))
         })?;
+        let address = listener.local_addr()?;
+        let host: Arc<str> = address.to_string().into();
         let caller: Arc<super::dispatch::Caller> = Arc::default();
         let worker_caller = caller.clone();
         let token = Arc::new(token);
@@ -97,6 +100,7 @@ impl McpListener {
                             continue;
                         };
                         let token = token.clone();
+                        let host = host.clone();
                         let tools = tools.clone();
                         let caller = worker_caller.clone();
                         connections.spawn(async move {
@@ -107,10 +111,11 @@ impl McpListener {
                                 deadline.send_replace(None);
                                 let deadline = deadline.clone();
                                 let token = token.clone();
+                                let host = host.clone();
                                 let tools = tools.clone();
                                 let caller = caller.clone();
                                 async move {
-                                    let response = super::transport::handle_with_tools(request, &token, &caller, tools.as_ref()).await
+                                    let response = super::transport::handle_with_tools(request, &token, &host, &caller, tools.as_ref()).await
                                         .map(|body| Full::new(hyper::body::Bytes::from(body)));
                                     deadline.send_replace(Some((Instant::now() + Duration::from_secs(15), true)));
                                     Ok::<_, Infallible>(response)
@@ -142,10 +147,15 @@ impl McpListener {
             result
         });
         Ok(Self {
+            address,
             stop: Some(stop),
             caller,
             task,
         })
+    }
+
+    pub fn local_addr(&self) -> SocketAddr {
+        self.address
     }
 
     #[cfg(test)]
@@ -187,15 +197,12 @@ mod tests {
     };
 
     async fn start() -> (McpListener, SocketAddr) {
-        let reserved = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = reserved.local_addr().unwrap();
-        drop(reserved);
-        (
-            McpListener::bind_at(address, "test-token".into(), None)
+        let server =
+            McpListener::bind_at("127.0.0.1:0".parse().unwrap(), "test-token".into(), None)
                 .await
-                .unwrap(),
-            address,
-        )
+                .unwrap();
+        let address = server.local_addr();
+        (server, address)
     }
 
     async fn closed(socket: &mut TcpStream) {
@@ -222,7 +229,7 @@ mod tests {
             closed(socket).await;
         }
         let mut recovered = TcpStream::connect(address).await.unwrap();
-        recovered.write_all(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer test-token\r\nContent-Length: 100\r\n\r\n{").await.unwrap();
+        recovered.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer test-token\r\nContent-Length: 100\r\n\r\n{{").as_bytes()).await.unwrap();
         let mut response = String::new();
         tokio::time::timeout(
             Duration::from_secs(7),
@@ -240,7 +247,7 @@ mod tests {
         let (server, address) = start().await;
         let mut socket = TcpStream::connect(address).await.unwrap();
         let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
-        socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+        socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer test-token\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
         let mut response = [0; 4096];
         let count = socket.read(&mut response).await.unwrap();
         assert!(response[..count].starts_with(b"HTTP/1.1 200"));
@@ -278,7 +285,7 @@ mod tests {
         ] {
             let mut socket = TcpStream::connect(address).await.unwrap();
             let body = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
-            socket.write_all(format!("POST {path} HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
+            socket.write_all(format!("POST {path} HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nMCP-Protocol-Version: 2025-06-18\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.unwrap();
             let mut response = String::new();
             tokio::time::timeout(Duration::from_secs(2), socket.read_to_string(&mut response))
                 .await
@@ -301,7 +308,7 @@ mod tests {
             match index % 3 {
                 0 => {},
                 1 => socket.write_all(b"POST /mcp HTTP/1.1\r\n").await.unwrap(),
-                _ => socket.write_all(b"POST /mcp HTTP/1.1\r\nHost: 127.0.0.1:19482\r\nAuthorization: Bearer test-token\r\nContent-Length: 100\r\n\r\n{").await.unwrap(),
+                _ => socket.write_all(format!("POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: Bearer test-token\r\nContent-Length: 100\r\n\r\n{{").as_bytes()).await.unwrap(),
             }
             sockets.push(socket);
         }

@@ -1,6 +1,8 @@
 pub mod activity;
 mod dispatch;
 pub mod lifecycle;
+mod local;
+pub use local::LocalDispatcher;
 pub mod policy;
 pub mod server;
 pub use server::McpListener;
@@ -23,6 +25,9 @@ pub const MAX_RESULT_ROWS: usize = 1_000;
 pub const MAX_RESULT_PAYLOAD_BYTES: usize = 1_000_000;
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_CONCURRENT_QUERIES: usize = 2;
+
+#[cfg(test)]
+static CANCELLATION_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 static DATABASE_TOOLS: tokio::sync::Semaphore =
     tokio::sync::Semaphore::const_new(MAX_CONCURRENT_QUERIES);
@@ -238,12 +243,12 @@ mod tests {
         };
         store.save(allowed.clone()).unwrap();
         let reopened = PolicyStore::open(path.clone());
-        assert_eq!(reopened.get(), allowed);
+        assert_eq!(reopened.get(), store.get());
         assert!(reopened.permits("saved"));
         assert!(!reopened.permits("other"));
         let persisted: serde_json::Value =
             serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        assert_eq!(persisted["version"], 1);
+        assert_eq!(persisted["version"], 2);
         assert_eq!(
             persisted["permittedConnectionIds"],
             serde_json::json!(["saved"])
@@ -254,6 +259,8 @@ mod tests {
             "{",
             "{}",
             r#"{"version":2,"enabled":true,"permittedConnectionIds":["saved"]}"#,
+            r#"{"version":2,"enabled":true,"localLaunchEnabled":true,"revision":"invalid"}"#,
+            r#"{"version":3,"enabled":true,"localLaunchEnabled":true,"revision":"2cad52a2-398f-44f8-b1b6-6b32a5adff0d"}"#,
             r#"{"version":1,"enabled":"true","permittedConnectionIds":["saved"]}"#,
             r#"{"version":1,"enabled":true,"permittedConnectionIds":[""]}"#,
         ] {
@@ -262,14 +269,29 @@ mod tests {
             assert_eq!(failed.get(), McpPolicy::default());
             assert!(!failed.permits("saved"));
         }
-        std::fs::write(&path, r#"{"version":1}"#).unwrap();
-        assert_eq!(PolicyStore::open(path.clone()).get(), McpPolicy::default());
+        std::fs::write(
+            &path,
+            r#"{"version":1,"enabled":true,"permittedConnectionIds":["saved"]}"#,
+        )
+        .unwrap();
+        let legacy = PolicyStore::open(path.clone());
+        assert!(legacy.permits("saved"));
+        assert!(!legacy.get().local_launch_enabled);
+        assert!(legacy.get().revision.is_none());
+        legacy
+            .update(|policy| policy.local_launch_enabled = true)
+            .unwrap();
+        assert!(legacy.permits("saved"));
+        assert!(legacy.get().local_launch_enabled);
+        assert_eq!(legacy.get().version, 2);
+        let revision = legacy.get().revision.unwrap();
+        legacy.update(|_| {}).unwrap();
+        assert_ne!(legacy.get().revision.unwrap(), revision);
         store.save(allowed.clone()).unwrap();
         let mut invalid = allowed.clone();
-        invalid.version = 2;
+        invalid.version = 3;
         assert!(store.save(invalid).is_err());
-        assert!(!store.permits("saved"));
-        store.save(allowed.clone()).unwrap();
+        assert!(store.permits("saved"));
         std::fs::remove_file(&path).unwrap();
         std::fs::create_dir(&path).unwrap();
         assert!(!PolicyStore::open(path.clone()).permits("saved"));
@@ -285,6 +307,31 @@ mod tests {
         assert!(blocked.save(allowed).is_err());
         assert!(!blocked.permits("saved"));
         std::fs::remove_file(directory).unwrap();
+    }
+
+    #[test]
+    fn policy_mutations_serialize_without_losing_fields() {
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let path = directory.join("mcp_policy.json");
+        let store = policy::PolicyStore::open(path.clone());
+        let start = std::sync::Barrier::new(3);
+        std::thread::scope(|scope| {
+            for change in [
+                (|p| p.enabled = true) as fn(&mut policy::McpPolicy),
+                |p| p.local_launch_enabled = true,
+                |p| p.permitted_connection_ids.push("saved".into()),
+            ] {
+                let (start, store) = (&start, &store);
+                scope.spawn(move || {
+                    start.wait();
+                    store.update(change).unwrap();
+                });
+            }
+        });
+        let reopened = policy::PolicyStore::open(path);
+        assert!(reopened.permits("saved"));
+        assert!(reopened.get().local_launch_enabled);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]

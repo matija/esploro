@@ -1,6 +1,9 @@
 use crate::AppError;
 use serde::{Deserialize, Serialize};
-use std::{path::PathBuf, sync::Mutex};
+use std::{
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, specta::Type)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -10,25 +13,51 @@ pub struct McpPolicy {
     pub enabled: bool,
     #[serde(default)]
     pub permitted_connection_ids: Vec<String>,
+    #[serde(default)]
+    pub local_launch_enabled: bool,
+    #[serde(default)]
+    pub revision: Option<String>,
 }
 
 impl Default for McpPolicy {
     fn default() -> Self {
         Self {
-            version: 1,
+            version: 2,
             enabled: false,
             permitted_connection_ids: Vec::new(),
+            local_launch_enabled: false,
+            revision: None,
         }
     }
 }
 
 impl McpPolicy {
-    fn validate(&self) -> Result<(), AppError> {
-        if self.version != 1 || self.permitted_connection_ids.iter().any(|id| id.is_empty()) {
-            return Err(AppError::Validation("Invalid MCP policy".into()));
-        }
-        Ok(())
+    pub(super) fn permits(&self, id: &str) -> bool {
+        self.enabled
+            && self
+                .permitted_connection_ids
+                .iter()
+                .any(|allowed| allowed == id)
     }
+}
+
+pub(super) fn read_policy(path: &Path) -> Option<McpPolicy> {
+    let bytes = std::fs::read(path).ok()?;
+    let mut policy: McpPolicy = serde_json::from_slice(&bytes).ok()?;
+    if policy.permitted_connection_ids.iter().any(String::is_empty) {
+        return None;
+    }
+    match policy.version {
+        1 => {
+            policy.local_launch_enabled = false;
+            policy.revision = None;
+        }
+        2 => {
+            uuid::Uuid::parse_str(policy.revision.as_deref()?).ok()?;
+        }
+        _ => return None,
+    }
+    Some(policy)
 }
 
 pub struct PolicyStore {
@@ -38,13 +67,8 @@ pub struct PolicyStore {
 
 impl PolicyStore {
     pub fn open(path: PathBuf) -> Self {
-        let load = || -> Result<McpPolicy, AppError> {
-            let policy: McpPolicy = serde_json::from_slice(&std::fs::read(&path)?)?;
-            policy.validate()?;
-            Ok(policy)
-        };
         Self {
-            policy: Mutex::new(load().unwrap_or_default()),
+            policy: Mutex::new(read_policy(&path).unwrap_or_default()),
             path,
         }
     }
@@ -54,18 +78,24 @@ impl PolicyStore {
     }
 
     pub fn permits(&self, connection_id: &str) -> bool {
-        let policy = self.policy.lock().unwrap();
-        policy.enabled
-            && policy
-                .permitted_connection_ids
-                .iter()
-                .any(|id| id == connection_id)
+        self.policy.lock().unwrap().permits(connection_id)
     }
 
     pub fn save(&self, next: McpPolicy) -> Result<(), AppError> {
+        self.update(|policy| *policy = next)
+    }
+
+    pub fn update(&self, change: impl FnOnce(&mut McpPolicy)) -> Result<(), AppError> {
         let mut policy = self.policy.lock().unwrap();
-        *policy = McpPolicy::default();
-        next.validate()?;
+        let mut next = policy.clone();
+        change(&mut next);
+        if !matches!(next.version, 1 | 2)
+            || next.permitted_connection_ids.iter().any(String::is_empty)
+        {
+            return Err(AppError::Validation("Invalid MCP policy".into()));
+        }
+        next.version = 2;
+        next.revision = Some(uuid::Uuid::new_v4().to_string());
         let parent = self.path.parent().unwrap();
         std::fs::create_dir_all(parent)?;
         let temporary = parent.join(format!(".mcp-policy-{}.tmp", uuid::Uuid::new_v4()));
@@ -81,6 +111,7 @@ impl PolicyStore {
         })();
         if result.is_err() {
             let _ = std::fs::remove_file(&temporary);
+            *policy = read_policy(&self.path).unwrap_or_default();
         }
         result?;
         *policy = next;

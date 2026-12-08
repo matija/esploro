@@ -62,6 +62,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mcp::lifecycle::get_mcp_policy,
             mcp::lifecycle::set_mcp_enabled,
             mcp::lifecycle::set_mcp_grants,
+            mcp::lifecycle::set_mcp_local_launch_enabled,
             mcp::lifecycle::retry_mcp,
             mcp::lifecycle::replace_mcp_token,
             mcp::lifecycle::get_mcp_endpoint,

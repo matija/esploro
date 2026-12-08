@@ -18,7 +18,7 @@ function mount() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  fake.getMcpPolicy.mockResolvedValue({ version: 1, enabled: false, permittedConnectionIds: [] });
+  fake.getMcpPolicy.mockResolvedValue({ version: 2, enabled: false, permittedConnectionIds: [], localLaunchEnabled: false, revision: null });
   fake.listConnections.mockResolvedValue([]);
   fake.getMcpStatus.mockResolvedValue({ state: "stopped" });
   fake.getMcpEndpoint.mockResolvedValue("http://127.0.0.1:19482/mcp");
@@ -95,7 +95,7 @@ it("registers MCP navigation and explains the access boundary", () => {
 it("enables, disables and retries the listener without restarting", async () => {
   const user = userEvent.setup();
   fake.setMcpEnabled.mockImplementation(async (enabled) => {
-    fake.getMcpPolicy.mockResolvedValue({ version: 1, enabled, permittedConnectionIds: [] });
+    fake.getMcpPolicy.mockResolvedValue({ version: 2, enabled, permittedConnectionIds: [], localLaunchEnabled: false, revision: null });
     return null;
   });
   mount();
@@ -115,7 +115,7 @@ it("grants and revokes individual profiles while disabled", async () => {
   const user = userEvent.setup();
   fake.listConnections.mockResolvedValue([{ id: "local", displayName: "Local database" } as Awaited<ReturnType<typeof commands.listConnections>>[number]]);
   fake.setMcpGrants.mockImplementation(async (ids) => {
-    fake.getMcpPolicy.mockResolvedValue({ version: 1, enabled: false, permittedConnectionIds: ids });
+    fake.getMcpPolicy.mockResolvedValue({ version: 2, enabled: false, permittedConnectionIds: ids, localLaunchEnabled: false, revision: null });
     return null;
   });
   mount();
