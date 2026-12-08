@@ -9,7 +9,7 @@ use esploro_lib::{
     ConnectionProfile, DriverSession, SessionInfo,
 };
 use serde_json::{json, Value};
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
@@ -611,7 +611,28 @@ async fn authenticated_http_tools_against_all_databases() {
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         if let Some(conn) = pg_blocker {
+            let work = tokio::spawn(call(
+                address,
+                "execute_query",
+                json!({"connectionId":id,"sql":sql}),
+            ));
+            let reader = ActivityStore::open(directory.join("activity.json"));
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !reader
+                    .history()
+                    .iter()
+                    .any(|entry| entry.status == ActivityStatus::Running && entry.sql == sql)
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(!work.is_finished());
+            reader.clear().unwrap();
             conn.batch_execute("ROLLBACK").await.unwrap();
+            assert_eq!(work.await.unwrap()["isError"], false);
+            assert!(reader.history().is_empty());
         }
         if let Some(mut conn) = mysql_blocker {
             use mysql_async::prelude::Queryable;
@@ -828,16 +849,19 @@ async fn authenticated_http_tools_against_all_databases() {
             .count(),
         15
     );
-    std::fs::create_dir(directory.join("activity.json.tmp")).unwrap();
+    let permissions = std::fs::metadata(&directory).unwrap().permissions();
+    std::fs::set_permissions(&directory, std::fs::Permissions::from_mode(0o500)).unwrap();
     for _ in 0..10 {
-        assert_ne!(
-            call(
-                address,
-                "execute_query",
-                json!({"connectionId":"postgres","sql":"SELECT 3"})
-            )
-            .await["isError"],
-            true
+        let response = call(
+            address,
+            "execute_query",
+            json!({"connectionId":"postgres","sql":"SELECT 987654321 + 1"}),
+        )
+        .await;
+        assert_eq!(response["isError"], false, "{response}");
+        assert_eq!(
+            response["structuredContent"]["rows"],
+            json!([[{"t":"text","v":"987654322"}]])
         );
     }
     let history = tools.activity.history();
@@ -847,11 +871,16 @@ async fn authenticated_http_tools_against_all_databases() {
         .all(|entries| entries[0].started_at >= entries[1].started_at));
     assert!(tools.activity.degraded());
     assert_eq!(history[0].status, ActivityStatus::Succeeded);
-    std::fs::remove_dir(directory.join("activity.json.tmp")).unwrap();
+    std::fs::set_permissions(&directory, permissions).unwrap();
     tools.activity.retry().unwrap();
     assert!(!tools.activity.degraded());
     let reopened = ActivityStore::open(directory.join("activity.json"));
     assert_eq!(reopened.history().len(), 20);
+    assert_eq!(reopened.history()[0].returned_row_count, Some(1));
+    let persisted = std::fs::read_to_string(directory.join("activity.json")).unwrap();
+    for private in ["987654322", "\"rows\"", "acceptance-token"] {
+        assert!(!persisted.contains(private));
+    }
     reopened.clear().unwrap();
     assert!(ActivityStore::open(directory.join("activity.json"))
         .history()

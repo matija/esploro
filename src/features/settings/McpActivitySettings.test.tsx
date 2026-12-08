@@ -96,6 +96,23 @@ it("updates selected running attempts live and unsubscribes", async () => {
   await waitFor(() => expect(unlisten).toHaveBeenCalledOnce());
 });
 
+it("polls for attempts written without a desktop event", async () => {
+  vi.useFakeTimers();
+  try {
+    mount();
+    await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+    expect(screen.getByText("No MCP query attempts yet.")).toBeDefined();
+    vi.mocked(settingsApi.getMcpHistory).mockResolvedValue([entry("1", { status: "running" })]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByText("Running")).toBeDefined();
+    vi.mocked(settingsApi.getMcpHistory).mockResolvedValue([entry("1")]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(screen.getByText("Success")).toBeDefined();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
 it("clears persisted history and selected details", async () => {
   vi.mocked(settingsApi.getMcpHistory).mockResolvedValue([entry("1")]);
   mount();

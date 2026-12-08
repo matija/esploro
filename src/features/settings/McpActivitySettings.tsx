@@ -6,6 +6,7 @@ import type { Activity } from "../../lib/bindings";
 import { settingsApi } from "./api";
 
 const queryKey = ["mcp-history"];
+const degradedKey = [...queryKey, "degraded"];
 
 function status(entry: Activity) {
   if (entry.status === "succeeded") return "Success";
@@ -24,23 +25,25 @@ const colors: Record<string, string> = {
 export function McpActivitySettings() {
   const client = useQueryClient();
   const history = useQuery({ queryKey, queryFn: settingsApi.getMcpHistory, refetchInterval: 5000 });
-  const degraded = useQuery({ queryKey: ["mcp-history-degraded"], queryFn: settingsApi.getMcpHistoryDegraded, refetchInterval: 5000 });
-  const retry = useMutation({ mutationFn: settingsApi.retryMcpHistory, onSuccess: () => { void client.invalidateQueries({ queryKey: ["mcp-history-degraded"] }); } });
+  const degraded = useQuery({ queryKey: degradedKey, queryFn: settingsApi.getMcpHistoryDegraded, refetchInterval: 5000 });
+  const retry = useMutation({ mutationFn: settingsApi.retryMcpHistory, onSettled: () => { void client.invalidateQueries({ queryKey }); } });
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [eventError, setEventError] = useState<string | null>(null);
   useEffect(() => {
-    const subscription = listen("mcp-activity-changed", () => { void client.invalidateQueries({ queryKey }); });
-    subscription.then(() => { void client.invalidateQueries({ queryKey }); }).catch((error: unknown) => setEventError(String(error)));
+    const refresh = () => { void client.invalidateQueries({ queryKey }); };
+    const subscription = listen("mcp-activity-changed", refresh);
+    subscription.then(refresh).catch((error: unknown) => setEventError(String(error)));
     return () => { void subscription.then((unlisten) => unlisten()).catch(() => undefined); };
   }, [client]);
   const clear = useMutation({
     mutationFn: settingsApi.clearMcpHistory,
-    onSuccess: () => {
-      void client.invalidateQueries({ queryKey: ["mcp-history-degraded"] });
+    onSuccess: async () => {
+      await client.cancelQueries({ queryKey });
       setSelectedId(null);
       client.setQueryData(queryKey, []);
       void client.invalidateQueries({ queryKey });
     },
+    onError: () => { void client.invalidateQueries({ queryKey: degradedKey }); },
   });
   const entries = [...(history.data ?? [])].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt)).slice(0, 20);
   const selected = entries.find((entry) => entry.id === selectedId);
