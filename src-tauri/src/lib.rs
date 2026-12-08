@@ -150,6 +150,10 @@ fn install_panic_logger() {
     }));
 }
 
+fn context() -> tauri::Context<tauri::Wry> {
+    tauri::generate_context!()
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     install_panic_logger();
@@ -180,10 +184,10 @@ pub fn run() {
         .setup(|app| {
             let directory = app.path().app_data_dir()?;
             app.manage(Arc::new(mcp::policy::PolicyStore::open(
-                directory.join("mcp_policy.json"),
+                directory.join(mcp::POLICY_FILE),
             )));
             app.manage(Arc::new(mcp::activity::ActivityStore::open(
-                directory.join("mcp_activity.json"),
+                directory.join(mcp::ACTIVITY_FILE),
             )));
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
@@ -276,7 +280,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(specta_builder.invoke_handler())
-        .build(tauri::generate_context!())
+        .build(context())
         .expect("error while building tauri application")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {

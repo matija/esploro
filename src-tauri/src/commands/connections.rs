@@ -426,7 +426,7 @@ pub async fn connect(
         .find(|p| p.id == id)
         .ok_or_else(|| format!("Connection {id} not found"))?;
 
-    ensure_session(profile, &state.sessions, lookup_password).await
+    ensure_session(profile, &state.sessions, async |id| lookup_password(id)).await
 }
 
 pub(crate) fn lookup_password(id: &str) -> Result<String, AppError> {
@@ -440,7 +440,7 @@ pub(crate) fn lookup_password(id: &str) -> Result<String, AppError> {
 pub(crate) async fn ensure_session(
     profile: &ConnectionProfile,
     sessions: &Sessions,
-    password: impl FnOnce(&str) -> Result<String, AppError>,
+    password: impl AsyncFnOnce(&str) -> Result<String, AppError>,
 ) -> Result<String, AppError> {
     let id = &profile.id;
     let mut sessions = sessions.lock().await;
@@ -451,7 +451,7 @@ pub(crate) async fn ensure_session(
     {
         return Ok(session_id.clone());
     }
-    let password = password(id)?;
+    let password = password(id).await?;
     let session_id = Uuid::new_v4().to_string();
 
     match profile.driver {
@@ -575,7 +575,7 @@ mod tests {
         drop(reserved);
         for driver in [DbDriver::Postgres, DbDriver::Mysql] {
             let state = AppState::default();
-            let error = ensure_session(&profile(driver, port), &state.sessions, |_| {
+            let error = ensure_session(&profile(driver, port), &state.sessions, async |_| {
                 Ok("test-password".into())
             })
             .await
@@ -609,8 +609,12 @@ mod tests {
                 },
             );
             let (first, second) = tokio::join!(
-                ensure_session(&profile, &state.sessions, |_| panic!("must reuse session")),
-                ensure_session(&profile, &state.sessions, |_| panic!("must reuse session")),
+                ensure_session(&profile, &state.sessions, async |_| panic!(
+                    "must reuse session"
+                )),
+                ensure_session(&profile, &state.sessions, async |_| panic!(
+                    "must reuse session"
+                )),
             );
             assert_eq!(first.unwrap(), "existing");
             assert_eq!(second.unwrap(), "existing");

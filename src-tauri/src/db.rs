@@ -5,7 +5,7 @@
 //! running…" forever instead of surfacing an error. Every path that takes a
 //! connection out of a pool goes through the timeouts defined here.
 
-use std::time::Duration;
+use std::{future::Future, time::Duration};
 
 use crate::AppError;
 
@@ -59,10 +59,22 @@ pub fn humanize_connection_error(raw: String) -> String {
 
 pub(crate) struct IsolatedMysql(pub Option<mysql_async::Conn>);
 
+tokio::task_local! {
+    pub(crate) static CLEANUP: tokio_util::task::TaskTracker;
+}
+
+pub(crate) fn spawn_cleanup(work: impl Future<Output = ()> + Send + 'static) {
+    if let Ok(tracker) = CLEANUP.try_with(Clone::clone) {
+        tracker.spawn(work);
+    } else {
+        tokio::spawn(work);
+    }
+}
+
 impl Drop for IsolatedMysql {
     fn drop(&mut self) {
         if let Some(conn) = self.0.take() {
-            tokio::spawn(async move {
+            spawn_cleanup(async move {
                 let _ = tokio::time::timeout(RECYCLE_TIMEOUT, conn.disconnect()).await;
             });
         }

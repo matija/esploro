@@ -6,6 +6,7 @@ use std::{
 
 use serde_json::Value;
 use tokio::{sync::watch, task::JoinHandle};
+use tokio_util::task::TaskTracker;
 
 use super::{
     dispatch::{self, Caller, Outcome},
@@ -23,6 +24,7 @@ pub struct LocalDispatcher {
 struct LocalPolicy {
     path: PathBuf,
     epoch: Mutex<Arc<Epoch>>,
+    cleanup: TaskTracker,
 }
 
 #[derive(Default)]
@@ -84,6 +86,10 @@ impl LocalRequest {
     pub(super) fn is_cancelled(&self) -> bool {
         *self.epoch.cancelled.borrow()
     }
+
+    pub(super) fn cleanup(&self) -> &TaskTracker {
+        &self.policy.cleanup
+    }
 }
 
 impl LocalDispatcher {
@@ -91,6 +97,7 @@ impl LocalDispatcher {
         let policy = Arc::new(LocalPolicy {
             path,
             epoch: Mutex::default(),
+            cleanup: TaskTracker::new(),
         });
         let watcher = tokio::spawn({
             let policy = policy.clone();
@@ -130,6 +137,15 @@ impl LocalDispatcher {
             Ok(message) => message,
             Err(error) => return queue(error),
         };
+        self.dispatch_message(message, tools, queue).await;
+    }
+
+    pub(super) async fn dispatch_message(
+        &self,
+        message: dispatch::Message,
+        tools: &Arc<ToolState>,
+        queue: impl FnOnce(Value),
+    ) {
         let request = (message.method() == "tools/call").then(|| self.request());
         if let Outcome::Response(reply) =
             dispatch::dispatch_with_policy(message, &self.caller, Some(tools), request.clone())
@@ -141,6 +157,17 @@ impl LocalDispatcher {
                 queue(reply);
             }
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn stop(&self) {
+        self.caller.stop();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) async fn wait_for_cleanup(&self) {
+        self.policy.cleanup.close();
+        self.policy.cleanup.wait().await;
     }
 }
 
@@ -195,7 +222,7 @@ mod tests {
             policy: writer.clone(),
             activity: Arc::new(ActivityStore::open(directory.join("activity.json"))),
             sessions: Arc::default(),
-            password: Box::new(|_| panic!("unexpected credential lookup")),
+            password: Arc::new(|_| panic!("unexpected credential lookup")),
             activity_changed: None,
         });
         let local = Arc::new(LocalDispatcher::new(path.clone()));

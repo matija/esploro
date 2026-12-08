@@ -97,7 +97,7 @@ fn desktop_tools<R: tauri::Runtime>(
             .inner()
             .clone(),
         sessions: app.state::<crate::AppState>().sessions.clone(),
-        password: Box::new(crate::commands::connections::lookup_password),
+        password: Arc::new(crate::commands::connections::lookup_password),
         activity_changed: Some(Box::new(move |store| {
             crate::commands::activity::emit_history(&app, store);
         })),

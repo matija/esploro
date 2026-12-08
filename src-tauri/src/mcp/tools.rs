@@ -8,7 +8,7 @@ use super::{
     policy::{McpPolicy, PolicyStore},
 };
 
-type PasswordLookup = dyn Fn(&str) -> Result<String, AppError> + Send + Sync;
+pub(super) type PasswordLookup = dyn Fn(&str) -> Result<String, AppError> + Send + Sync;
 type ActivityChanged = dyn Fn(&ActivityStore) + Send + Sync;
 
 pub struct ToolState {
@@ -16,7 +16,7 @@ pub struct ToolState {
     pub policy: Arc<PolicyStore>,
     pub activity: Arc<ActivityStore>,
     pub sessions: Arc<Sessions>,
-    pub password: Box<PasswordLookup>,
+    pub password: Arc<PasswordLookup>,
     pub activity_changed: Option<Box<ActivityChanged>>,
 }
 
@@ -33,9 +33,13 @@ impl ToolState {
         let sessions = local.map_or(self.sessions.as_ref(), LocalRequest::sessions);
         let id = &profile.id;
         authorize(&self.policy(local), id)?;
-        let session = connections::ensure_session(profile, sessions, |id| {
+        let session = connections::ensure_session(profile, sessions, async |id| {
             authorize(&self.policy(local), id)?;
-            let password = (self.password)(id)?;
+            let lookup = self.password.clone();
+            let profile_id = id.to_owned();
+            let password = tokio::task::spawn_blocking(move || lookup(&profile_id))
+                .await
+                .map_err(|_| AppError::Connection("Credential lookup failed".into()))??;
             authorize(&self.policy(local), id)?;
             Ok(password)
         })
@@ -315,7 +319,7 @@ mod tests {
             activity: Arc::new(ActivityStore::open(directory.join("history.json"))),
             directory,
             sessions: Arc::default(),
-            password: Box::new(password),
+            password: Arc::new(password),
             activity_changed: None,
         }
     }

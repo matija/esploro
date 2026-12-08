@@ -24,6 +24,7 @@ futures-util = "=0.3.32"
 sqlparser = { version = "=0.59.0", features = ["visitor"] }
 uuid = { version = "=1.23.1", features = ["v4"] }
 tokio = { version = "=1.52.3", features = ["full"] }
+tokio-util = { version = "=0.7.18", features = ["rt"] }
 tokio-postgres = { version = "=0.7.17", features = ["with-serde_json-1"] }
 native-tls = "=0.2.18"
 postgres-native-tls = "=0.5.3"
@@ -44,6 +45,10 @@ specta = { version = "=2.0.0-rc.25", features = ["derive", "serde_json"] }
 tauri-specta = { version = "=2.0.0-rc.25", features = ["derive", "typescript"] }
 specta-typescript = "=0.0.12"
 tauri-plugin-log = "=2.8.0"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "=0.2.186"
+security-framework = "=2.11.1"
 
 [dev-dependencies]
 # Same pin as [dependencies].tauri; Cargo unions the feature sets of a crate

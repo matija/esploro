@@ -86,6 +86,11 @@ impl Message {
     pub(crate) fn method(&self) -> &str {
         self.0["method"].as_str().unwrap()
     }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn id(&self) -> Option<&Value> {
+        self.0.get("id")
+    }
 }
 
 pub(crate) fn parse(bytes: &[u8]) -> Result<Message, Value> {
@@ -185,14 +190,21 @@ pub(super) async fn dispatch_with_policy(
             let name = name.to_string();
             let work = tokio::spawn(async move {
                 let _active = active;
-                super::tools::call_cancellable(
+                let work = super::tools::call_cancellable(
                     tools.as_deref(),
                     &name,
                     &arguments,
                     cancelled,
                     local.as_ref(),
-                )
-                .await
+                );
+                match &local {
+                    Some(local) => {
+                        crate::db::CLEANUP
+                            .scope(local.cleanup().clone(), work)
+                            .await
+                    }
+                    None => work.await,
+                }
             });
             match work.await {
                 Ok(Ok(result)) => result,
@@ -215,7 +227,7 @@ pub(super) async fn dispatch_with_policy(
     Outcome::Response(json!({"jsonrpc": "2.0", "id": id, "result": result}))
 }
 
-fn error(id: Value, code: i32, message: &str) -> Value {
+pub(super) fn error(id: Value, code: i32, message: &str) -> Value {
     json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}})
 }
 
@@ -297,7 +309,7 @@ mod tests {
             activity: Arc::new(ActivityStore::open(directory.join("activity.json"))),
             directory: directory.clone(),
             sessions: Arc::default(),
-            password: Box::new(|_| panic!("unexpected credential lookup")),
+            password: Arc::new(|_| panic!("unexpected credential lookup")),
             activity_changed: None,
         });
         let caller = Arc::default();

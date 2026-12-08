@@ -99,7 +99,7 @@ pub(crate) struct PgCancellation(pub tokio_postgres::CancelToken);
 impl Drop for PgCancellation {
     fn drop(&mut self) {
         let token = self.0.clone();
-        tokio::spawn(async move {
+        crate::db::spawn_cleanup(async move {
             let _ = tokio::time::timeout(
                 crate::db::RECYCLE_TIMEOUT,
                 token.cancel_query(tokio_postgres::NoTls),
@@ -115,7 +115,7 @@ impl Drop for MysqlCancellation {
     fn drop(&mut self) {
         let pool = self.0.clone();
         let id = self.1;
-        tokio::spawn(async move {
+        crate::db::spawn_cleanup(async move {
             let _ = tokio::time::timeout(crate::db::RECYCLE_TIMEOUT, async {
                 if let Ok(mut conn) = pool.get_conn().await {
                     let _ = conn.query_drop(format!("KILL CONNECTION {id}")).await;

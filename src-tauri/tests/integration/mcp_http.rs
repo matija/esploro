@@ -321,7 +321,7 @@ async fn authenticated_http_tools_against_all_databases() {
         policy: Arc::new(PolicyStore::open(directory.join("policy.json"))),
         activity: Arc::new(ActivityStore::open(directory.join("activity.json"))),
         sessions: Arc::default(),
-        password: Box::new(|id| panic!("expected a fixture pool for {id}")),
+        password: Arc::new(|id| panic!("expected a fixture pool for {id}")),
         activity_changed: None,
     });
     std::fs::write(
