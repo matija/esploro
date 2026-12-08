@@ -38,6 +38,7 @@ const defaultImpls: RealCommands = {
   getMcpStatus: () => Promise.resolve({ state: "stopped" }),
   getMcpEndpoint: () => Promise.resolve("http://127.0.0.1:19482/mcp"),
   getMcpToken: () => Promise.resolve("test-token"),
+  getMcpExecutablePath: () => Promise.resolve("/Applications/Esploro.app/Contents/MacOS/esploro"),
   listConnections: () => Promise.resolve([]),
   createConnection: () => Promise.resolve("new-connection"),
   updateConnection: () => Promise.resolve(null),

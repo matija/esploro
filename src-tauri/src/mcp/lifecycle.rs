@@ -272,6 +272,15 @@ pub fn get_mcp_endpoint() -> String {
 
 #[tauri::command]
 #[specta::specta]
+pub fn get_mcp_executable_path() -> Result<String, String> {
+    let path = std::env::current_exe().map_err(|error| error.to_string())?;
+    path.into_os_string()
+        .into_string()
+        .map_err(|_| "Esploro executable path is not valid UTF-8".into())
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_mcp_token(state: tauri::State<'_, McpLifecycle>) -> Result<String, String> {
     state
         .inner

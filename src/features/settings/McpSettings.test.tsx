@@ -1,8 +1,8 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { commands, type McpStatus } from "../../lib/bindings";
-import type { FakeCommands } from "../../test/fakeBindings";
+import { commands, type McpPolicy, type McpStatus } from "../../lib/bindings";
+import { resetFakeCommands, type FakeCommands } from "../../test/fakeBindings";
 import { McpSettings } from "./McpSettings";
 import { NAV_ITEMS, TITLE_TO_SECTION } from "./settingsNav";
 
@@ -11,18 +11,17 @@ vi.mock("../../lib/bindings", async () => ({
 }));
 
 const fake = commands as FakeCommands;
+const defaultPolicy: McpPolicy = { version: 2, enabled: false, permittedConnectionIds: [], localLaunchEnabled: false, revision: null };
+const executablePath = "/Applications/Esploro Preview.app/Contents/MacOS/esploro";
 
 function mount() {
   return render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><McpSettings /></QueryClientProvider>);
 }
 
 beforeEach(() => {
-  vi.clearAllMocks();
-  fake.getMcpPolicy.mockResolvedValue({ version: 2, enabled: false, permittedConnectionIds: [], localLaunchEnabled: false, revision: null });
-  fake.listConnections.mockResolvedValue([]);
-  fake.getMcpStatus.mockResolvedValue({ state: "stopped" });
-  fake.getMcpEndpoint.mockResolvedValue("http://127.0.0.1:19482/mcp");
-  fake.getMcpToken.mockReset().mockResolvedValue("test-token");
+  resetFakeCommands(fake);
+  fake.getMcpPolicy.mockResolvedValue(defaultPolicy);
+  fake.getMcpExecutablePath.mockResolvedValue(executablePath);
 });
 
 it.each(["starting", "running", "stopped"] as const)("shows %s status", async (state) => {
@@ -71,6 +70,75 @@ it("copies endpoint, token and authenticated HTTP configuration without revealin
   expect(await screen.findByText("Copied to clipboard.")).toBeDefined();
 });
 
+it("keeps local launch off by default and saves both changes", async () => {
+  const user = userEvent.setup();
+  const enabledPolicy = { ...defaultPolicy, enabled: true };
+  fake.getMcpPolicy.mockResolvedValue(enabledPolicy);
+  fake.setMcpLocalLaunchEnabled.mockImplementation(async (localLaunchEnabled) => {
+    fake.getMcpPolicy.mockResolvedValue({ ...enabledPolicy, localLaunchEnabled });
+    return null;
+  });
+  mount();
+  const allow = screen.getByRole("checkbox", { name: "Allow local MCP launch" });
+  const copy = screen.getByRole("button", { name: "Copy local configuration" });
+  await waitFor(() => expect(allow).toHaveProperty("disabled", false));
+  expect(allow).toHaveProperty("checked", false);
+  expect(copy).toHaveProperty("disabled", true);
+  await user.click(allow);
+  await waitFor(() => expect(copy).toHaveProperty("disabled", false));
+  expect(allow).toHaveProperty("checked", true);
+  await user.click(allow);
+  await waitFor(() => expect(allow).toHaveProperty("checked", false));
+  expect(copy).toHaveProperty("disabled", true);
+  expect(fake.setMcpLocalLaunchEnabled.mock.calls).toEqual([[true], [false]]);
+});
+
+it("reports a failed local launch save and retains the saved choice", async () => {
+  const user = userEvent.setup();
+  fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, enabled: true });
+  fake.setMcpLocalLaunchEnabled.mockRejectedValue(new Error("Cannot write policy"));
+  mount();
+  const allow = screen.getByRole("checkbox", { name: "Allow local MCP launch" });
+  await waitFor(() => expect(allow).toHaveProperty("disabled", false));
+  await user.click(allow);
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "MCP change failed. Review the current listener and access settings, then retry.");
+  await waitFor(() => expect(allow).toHaveProperty("disabled", false));
+  expect(allow).toHaveProperty("checked", false);
+  expect(screen.getByRole("button", { name: "Copy local configuration" })).toHaveProperty("disabled", true);
+});
+
+it("copies local configuration with the actual executable path even when HTTP fails", async () => {
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, enabled: true, localLaunchEnabled: true, permittedConnectionIds: ["saved-profile"] });
+  fake.getMcpStatus.mockResolvedValue({ state: "error", message: "Listener unavailable" });
+  mount();
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "MCP listener unavailable. Check port 19482 and Keychain access, then retry.");
+  const button = screen.getByRole("button", { name: "Copy local configuration" });
+  await waitFor(() => expect(button).toHaveProperty("disabled", false));
+  await user.click(button);
+  expect(JSON.parse(copy.mock.calls[0][0])).toEqual({
+    mcpServers: { esploro: { command: executablePath, args: ["mcp", "--stdio"] } },
+  });
+  expect(fake.getMcpToken).not.toHaveBeenCalled();
+  expect(await screen.findByText("Copied to clipboard.")).toBeDefined();
+});
+
+it("disables local configuration copying when MCP is disabled", async () => {
+  fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, localLaunchEnabled: true });
+  mount();
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: "Allow local MCP launch" })).toHaveProperty("checked", true));
+  expect(screen.getByRole("button", { name: "Copy local configuration" })).toHaveProperty("disabled", true);
+});
+
+it("disables local configuration copying when the executable path is unavailable", async () => {
+  fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, enabled: true, localLaunchEnabled: true });
+  fake.getMcpExecutablePath.mockRejectedValue(new Error("Path unavailable"));
+  mount();
+  expect(await screen.findByRole("alert")).toHaveProperty("textContent", "Esploro executable path unavailable. Reopen Settings to retry.");
+  expect(screen.getByRole("button", { name: "Copy local configuration" })).toHaveProperty("disabled", true);
+});
+
 it("reports token and clipboard failures", async () => {
   const user = userEvent.setup();
   fake.getMcpToken.mockRejectedValueOnce(new Error("Keychain unavailable"));
@@ -95,7 +163,7 @@ it("registers MCP navigation and explains the access boundary", () => {
 it("enables, disables and retries the listener without restarting", async () => {
   const user = userEvent.setup();
   fake.setMcpEnabled.mockImplementation(async (enabled) => {
-    fake.getMcpPolicy.mockResolvedValue({ version: 2, enabled, permittedConnectionIds: [], localLaunchEnabled: false, revision: null });
+    fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, enabled });
     return null;
   });
   mount();
@@ -115,7 +183,7 @@ it("grants and revokes individual profiles while disabled", async () => {
   const user = userEvent.setup();
   fake.listConnections.mockResolvedValue([{ id: "local", displayName: "Local database" } as Awaited<ReturnType<typeof commands.listConnections>>[number]]);
   fake.setMcpGrants.mockImplementation(async (ids) => {
-    fake.getMcpPolicy.mockResolvedValue({ version: 2, enabled: false, permittedConnectionIds: ids, localLaunchEnabled: false, revision: null });
+    fake.getMcpPolicy.mockResolvedValue({ ...defaultPolicy, permittedConnectionIds: ids });
     return null;
   });
   mount();

@@ -8,6 +8,12 @@ export function McpSettings() {
   const status = useQuery({ queryKey: ["mcp-status"], queryFn: settingsApi.getMcpStatus, refetchInterval: 5000 });
   const endpoint = useQuery({ queryKey: ["mcp-endpoint"], queryFn: settingsApi.getMcpEndpoint });
   const policy = useQuery({ queryKey: ["mcp-policy"], queryFn: settingsApi.getMcpPolicy });
+  const localLaunchAllowed = !!(policy.data?.enabled && policy.data.localLaunchEnabled && !policy.error);
+  const executablePath = useQuery({
+    queryKey: ["mcp-executable-path"],
+    queryFn: settingsApi.getMcpExecutablePath,
+    enabled: localLaunchAllowed,
+  });
   const profiles = useQuery({ queryKey: ["connections"], queryFn: connectionsApi.list });
   const [busy, setBusy] = useState(false);
   const [confirmReplacement, setConfirmReplacement] = useState(false);
@@ -36,13 +42,17 @@ export function McpSettings() {
     }
   }
 
-  async function act(action: "reveal" | "token" | "endpoint" | "config") {
+  async function act(action: "reveal" | "token" | "endpoint" | "config" | "local-config") {
     setBusy(true);
     setError("");
     setMessage("");
     try {
       if (action === "endpoint") {
         await navigator.clipboard.writeText(endpoint.data!);
+      } else if (action === "local-config") {
+        await navigator.clipboard.writeText(JSON.stringify({
+          mcpServers: { esploro: { command: executablePath.data, args: ["mcp", "--stdio"] } },
+        }, null, 2));
       } else {
         const secret = token ?? await settingsApi.getMcpToken();
         setToken(secret);
@@ -56,7 +66,9 @@ export function McpSettings() {
       }
       setMessage("Copied to clipboard.");
     } catch {
-      setError("Could not access the token or clipboard. Check Keychain and clipboard access, then retry.");
+      setError(action === "local-config"
+        ? "Could not copy the local configuration. Check clipboard access, then retry."
+        : "Could not access the token or clipboard. Check Keychain and clipboard access, then retry.");
     } finally {
       setBusy(false);
     }
@@ -111,6 +123,12 @@ export function McpSettings() {
         <h3 className="font-medium">Agent configuration</h3>
         <p className="text-tertiary">The configuration includes your bearer token.</p>
         <button className={buttonClass} disabled={busy || !endpoint.data} onClick={() => void act("config")}>Copy configuration</button>
+      </div>
+      <div className="space-y-2">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={policy.data?.localLaunchEnabled ?? false} disabled={busy || !policy.data || !!policy.error} onChange={(event) => void change(() => settingsApi.setMcpLocalLaunchEnabled(event.target.checked))} /> Allow local MCP launch</label>
+        <p className="text-tertiary">The MCP client starts Esploro under your macOS account and uses the selected profiles.</p>
+        {localLaunchAllowed && executablePath.error && <p role="alert">Esploro executable path unavailable. Reopen Settings to retry.</p>}
+        <button className={buttonClass} disabled={busy || !localLaunchAllowed || !executablePath.data || !!executablePath.error} onClick={() => void act("local-config")}>Copy local configuration</button>
       </div>
       <p className="text-tertiary">Only permitted Connection profiles are exposed read-only. Query results can reach cloud agents. Use restricted database Roles to limit access to sensitive data. Read-only access is not absolute isolation and does not prevent data disclosure.</p>
       {message && <p role="status">{message}</p>}

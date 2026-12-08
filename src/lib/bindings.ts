@@ -17,6 +17,7 @@ export const commands = {
 	replaceMcpToken: () => __TAURI_INVOKE<null>("replace_mcp_token"),
 	getMcpEndpoint: () => __TAURI_INVOKE<string>("get_mcp_endpoint"),
 	getMcpToken: () => __TAURI_INVOKE<string>("get_mcp_token"),
+	getMcpExecutablePath: () => __TAURI_INVOKE<string>("get_mcp_executable_path"),
 	listConnections: () => __TAURI_INVOKE<ConnectionProfile[]>("list_connections"),
 	createConnection: (input: ConnectionInput, password: string) => __TAURI_INVOKE<string>("create_connection", { input, password }),
 	updateConnection: (id: string, input: ConnectionInput, password: string | null) => __TAURI_INVOKE<null>("update_connection", { id, input, password }),

@@ -67,6 +67,7 @@ fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             mcp::lifecycle::replace_mcp_token,
             mcp::lifecycle::get_mcp_endpoint,
             mcp::lifecycle::get_mcp_token,
+            mcp::lifecycle::get_mcp_executable_path,
             commands::connections::list_connections,
             commands::connections::create_connection,
             commands::connections::update_connection,
