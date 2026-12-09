@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="tile" x1="227" y1="114" x2="748" y2="945" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#f8fcf4"/>
+      <stop offset=".58" stop-color="#e4f2e8"/>
+      <stop offset="1" stop-color="#c5e1d3"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="512" y1="80" x2="512" y2="943" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#e6f1e8"/>
+      <stop offset="1" stop-color="#8fbbab"/>
+    </linearGradient>
+    <linearGradient id="body" x1="324" y1="266" x2="421" y2="731" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#368668"/>
+      <stop offset=".58" stop-color="#25624f"/>
+      <stop offset="1" stop-color="#193f39"/>
+    </linearGradient>
+    <linearGradient id="bridge" x1="512" y1="396" x2="512" y2="503" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#31795e"/>
+      <stop offset="1" stop-color="#1b473e"/>
+    </linearGradient>
+    <linearGradient id="collar" x1="351" y1="462" x2="351" y2="709" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#70b593"/>
+      <stop offset=".31" stop-color="#4c987d"/>
+      <stop offset="1" stop-color="#235650"/>
+    </linearGradient>
+    <linearGradient id="glass" x1="289" y1="504" x2="420" y2="682" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#b5d8ce"/>
+      <stop offset=".43" stop-color="#94b7b7"/>
+      <stop offset="1" stop-color="#9080b3"/>
+    </linearGradient>
+    <linearGradient id="glint" x1="311" y1="530" x2="376" y2="627" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#eefbf3" stop-opacity=".85"/>
+      <stop offset="1" stop-color="#eefbf3" stop-opacity="0"/>
+    </linearGradient>
+    <path id="barrel" d="M398 281c-43 0-73 21-88 58l-87 211a140 140 0 0 0-10 53c0 78 61 138 139 138 80 0 142-62 142-140 0-14-2-29-3-41l-22-211c-5-42-34-68-71-68Z"/>
+    <path id="tile-shape" d="M318 81h388c105 0 149 18 179 49s57 75 57 178v409c0 103-27 147-57 178s-74 48-179 48H318c-105 0-149-17-179-48s-57-75-57-178V308c0-103 27-147 57-178s74-49 179-49Z"/>
+    <g id="lens">
+      <circle cx="353" cy="593" r="128" fill="#163f36"/>
+      <circle cx="353" cy="590" r="121" fill="url(#collar)" stroke="#24594b" stroke-width="3"/>
+      <circle cx="353" cy="590" r="101" fill="#173c36"/>
+      <circle cx="353" cy="590" r="85" fill="url(#glass)" stroke="#32625e" stroke-width="3"/>
+      <path d="M283 575c9-32 37-54 70-54 12 0 25 3 35 9-44-4-78 20-96 60-6 2-11-6-9-15Z" fill="url(#glint)"/>
+      <path d="M394 646a71 71 0 0 0 25-35" fill="none" stroke="#ded0f3" stroke-opacity=".62" stroke-width="5" stroke-linecap="round"/>
+    </g>
+  </defs>
+  <use href="#tile-shape" fill="url(#tile)" stroke="url(#rim)" stroke-width="3"/>
+  <path d="M171 153c35-31 80-50 150-50h382c70 0 115 19 150 50" fill="none" stroke="#fff" stroke-opacity=".7" stroke-width="4" stroke-linecap="round"/>
+  <rect x="436" y="397" width="152" height="103" rx="34" fill="url(#bridge)" stroke="#245b4b" stroke-width="4"/>
+  <rect x="487" y="386" width="50" height="80" rx="20" fill="#448d6e" stroke="#2b6b55" stroke-width="4"/>
+  <path d="M504 402v39m16-39v39" fill="none" stroke="#79b396" stroke-width="4" stroke-linecap="round"/>
+  <use href="#barrel" fill="url(#body)" stroke="#205d4b" stroke-width="4"/>
+  <use href="#barrel" transform="translate(1024 0) scale(-1 1)" fill="url(#body)" stroke="#205d4b" stroke-width="4"/>
+  <path d="M326 348c12-29 31-44 66-45 19-1 35 8 45 21M698 348c-12-29-31-44-66-45-19-1-35 8-45 21" fill="none" stroke="#87c2a3" stroke-opacity=".75" stroke-width="6" stroke-linecap="round"/>
+  <path d="M310 417c20-11 38-16 58-17m346 17c-20-11-38-16-58-17" fill="none" stroke="#195340" stroke-opacity=".68" stroke-width="5" stroke-linecap="round"/>
+  <use href="#lens"/>
+  <use href="#lens" transform="translate(318 0)"/>
+</svg>
