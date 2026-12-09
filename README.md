@@ -59,18 +59,23 @@ See the [development guide](docs/development.md) for local verification and MCP 
 ## Release
 
 From the app root, run `make release` to build, notarize, and publish Apple
-Silicon and Intel builds, then update and push `../esploro.web`. GitHub Actions
-deploys the website. The website checkout must be clean and match its remote
-default branch. Both macOS Rust targets must be installed.
+Silicon and Intel builds. It then updates and pushes the Homebrew cask in
+`../homebrew-tap` and the download links in `../esploro.web`. GitHub Actions
+deploys the website. Both checkouts must be clean and match their remote
+default branches. Both macOS Rust targets must be installed.
 
 To change the version, run `./build/bump.sh <version>`, then commit and push
 the bump before releasing. The existing signing environment is required.
 
-If only the website update fails, fix the error and run `npm run release:website`
-to retry without rebuilding the app. If a website push failed, push that commit
-from the website checkout first. `RELEASE_TAG` also applies to website updates.
-The separate `build/release.sh` and `build/release-intel.sh` commands remain
-available for recovery.
+If the tap or website update fails, fix the error and retry with
+`npm run release:tap` or `npm run release:website` without rebuilding the app.
+If a push failed, push the commit from that checkout first. If the tap step
+failed, also run the website step after the tap update succeeds.
+
+The tap requires the latest published release on `matija/esploro` to use the
+app version as its tag. For custom repositories or tags, use the separate
+`build/release.sh` and `build/release-intel.sh` commands. `RELEASE_TAG` also
+applies to standalone website updates.
 
 ## License
 
