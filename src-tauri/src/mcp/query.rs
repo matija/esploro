@@ -1,4 +1,4 @@
-use super::{validate_sql, SqlDialect, MAX_RESULT_PAYLOAD_BYTES, MAX_RESULT_ROWS};
+use super::{json_len, validate_sql, SqlDialect, MAX_RESULT_PAYLOAD_BYTES, MAX_RESULT_ROWS};
 use crate::{AppError, DriverSession};
 use futures_util::{pin_mut, TryStreamExt};
 use mysql_async::prelude::Queryable;
@@ -6,12 +6,15 @@ use serde_json::{json, Value};
 
 struct Output {
     value: Value,
+    bytes: usize,
 }
 
 impl Output {
     fn new() -> Self {
+        let value = json!({"columns":[],"rows":[],"truncated":false,"truncationReasons":[],"omittedValues":0});
         Self {
-            value: json!({"columns":[],"rows":[],"truncated":false,"truncationReasons":[],"omittedValues":0}),
+            bytes: json_len(&value),
+            value,
         }
     }
 
@@ -20,58 +23,70 @@ impl Output {
         let reasons = self.value["truncationReasons"].as_array_mut().unwrap();
         if !reasons.contains(&json!(reason)) {
             reasons.push(json!(reason));
+            self.bytes = json_len(&self.value);
         }
     }
 
     fn columns(&mut self, names: impl Iterator<Item = String>) -> bool {
         let mut bytes = 256;
         for name in names {
-            bytes += json!(name).to_string().len() + 1;
+            let name = Value::String(name);
+            bytes += json_len(&name) + 1;
             if bytes > MAX_RESULT_PAYLOAD_BYTES {
                 self.value["columns"] = json!([]);
                 self.truncate("payloadLimit");
                 return false;
             }
-            self.value["columns"]
-                .as_array_mut()
-                .unwrap()
-                .push(json!(name));
+            self.value["columns"].as_array_mut().unwrap().push(name);
         }
+        self.bytes = json_len(&self.value);
         true
     }
 
     fn row(&mut self, cells: impl Iterator<Item = Value>) -> bool {
-        if self.value["rows"].as_array().unwrap().len() == MAX_RESULT_ROWS {
+        let row_count = self.value["rows"].as_array().unwrap().len();
+        if row_count == MAX_RESULT_ROWS {
             self.truncate("rowLimit");
             return false;
         }
         let mut row = Vec::new();
         let mut omitted = 0;
-        let mut bytes = self.value.to_string().len() + 256;
-        for cell in cells {
-            if cell.get("omitted") == Some(&json!(true))
-                || cell.to_string().len() > MAX_RESULT_PAYLOAD_BYTES - 1024
+        let available = MAX_RESULT_PAYLOAD_BYTES - 256;
+        let initial_bytes = self.bytes;
+        let mut cell_bytes = 0;
+        for mut cell in cells {
+            let mut size = json_len(&cell);
+            if cell.get("omitted") == Some(&Value::Bool(true))
+                || size > MAX_RESULT_PAYLOAD_BYTES - 1024
             {
-                row.push(json!({"omitted":true,"reason":"valueTooLarge"}));
+                cell = json!({"omitted":true,"reason":"valueTooLarge"});
+                size = json_len(&cell);
                 omitted += 1;
                 self.truncate("oversizedValue");
-            } else {
-                row.push(cell);
             }
-            bytes += row.last().unwrap().to_string().len() + 1;
-            if bytes > MAX_RESULT_PAYLOAD_BYTES {
+            cell_bytes += size + 1;
+            if initial_bytes + cell_bytes > available {
                 self.truncate("payloadLimit");
                 return false;
             }
+            row.push(cell);
         }
-        self.value["rows"].as_array_mut().unwrap().push(json!(row));
-        if self.value.to_string().len() > MAX_RESULT_PAYLOAD_BYTES - 256 {
-            self.value["rows"].as_array_mut().unwrap().pop();
+        let row_bytes = 2 + cell_bytes - usize::from(!row.is_empty()) + usize::from(row_count > 0);
+        if self.bytes + row_bytes > available {
             self.truncate("payloadLimit");
             return false;
         }
-        let n = self.value["omittedValues"].as_u64().unwrap();
-        self.value["omittedValues"] = json!(n + omitted);
+        self.value["rows"]
+            .as_array_mut()
+            .unwrap()
+            .push(Value::Array(row));
+        self.bytes += row_bytes;
+        if omitted > 0 {
+            let count = &mut self.value["omittedValues"];
+            let next = json!(count.as_u64().unwrap() + omitted);
+            self.bytes += json_len(&next) - json_len(count);
+            *count = next;
+        }
         true
     }
 }
@@ -281,6 +296,49 @@ pub(crate) async fn execute_until(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn byte_count_matches_json_across_omissions_and_escaped_values() {
+        let mut output = Output::new();
+        assert!(output.columns(["\n界".into(), "\"".into()].into_iter()));
+        for _ in 0..11 {
+            assert!(output
+                .row([json!({"t":"text","v":"\\\n界\""}), json!({"omitted":true})].into_iter()));
+            assert_eq!(output.bytes, output.value.to_string().len());
+        }
+        assert_eq!(output.value["omittedValues"], 11);
+        assert_eq!(output.value["truncationReasons"], json!(["oversizedValue"]));
+    }
+
+    #[test]
+    fn payload_boundary_includes_row_brackets_and_commas() {
+        for extra in [0, 1] {
+            let mut output = Output::new();
+            assert!(output.columns(["a".into(), "b".into()].into_iter()));
+            assert!(output.row([json!(1), json!(2)].into_iter()));
+            let mut expected = output.value.clone();
+            expected["rows"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!(["", ""]));
+            let size = MAX_RESULT_PAYLOAD_BYTES - 256 - expected.to_string().len() + extra;
+            let fits = output.row(
+                [
+                    json!("a".repeat(size / 2)),
+                    json!("b".repeat(size - size / 2)),
+                ]
+                .into_iter(),
+            );
+            assert_eq!(fits, extra == 0);
+            assert_eq!(output.bytes, output.value.to_string().len());
+            if fits {
+                assert_eq!(output.bytes, MAX_RESULT_PAYLOAD_BYTES - 256);
+            } else {
+                assert_eq!(output.value["rows"], json!([[1, 2]]));
+                assert_eq!(output.value["truncationReasons"], json!(["payloadLimit"]));
+            }
+        }
+    }
 
     #[test]
     fn payload_counts_serialized_utf8_and_marks_omissions() {

@@ -31,6 +31,25 @@ pub const MAX_RESULT_PAYLOAD_BYTES: usize = 1_000_000;
 pub const QUERY_TIMEOUT: Duration = Duration::from_secs(30);
 pub const MAX_CONCURRENT_QUERIES: usize = 2;
 
+fn json_len(value: &serde_json::Value) -> usize {
+    struct ByteCount(usize);
+
+    impl std::io::Write for ByteCount {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let mut count = ByteCount(0);
+    serde_json::to_writer(&mut count, value).expect("counting JSON bytes cannot fail");
+    count.0
+}
+
 #[cfg(test)]
 static CANCELLATION_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

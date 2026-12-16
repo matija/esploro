@@ -1,3 +1,4 @@
+use super::json_len;
 use crate::{AppError, DriverSession};
 use mysql_async::prelude::Queryable;
 use serde_json::{json, Value};
@@ -144,19 +145,24 @@ impl Request {
         let mut consumed = 0;
         let mut omitted = 0;
         let mut byte_limit = false;
-        for entry in entries.iter().take(self.limit as usize) {
-            page[mode].as_array_mut().unwrap().push(entry.clone());
-            if serde_json::to_vec(&page)?.len() > MAX_BYTES - 512 {
-                page[mode].as_array_mut().unwrap().pop();
+        let entry_count = entries.len();
+        let mut bytes = json_len(&page);
+        let items = page[mode].as_array_mut().unwrap();
+        for entry in entries.into_iter().take(self.limit as usize) {
+            let size = json_len(&entry) + usize::from(!items.is_empty());
+            if bytes + size > MAX_BYTES - 512 {
                 byte_limit = true;
-                if !page[mode].as_array().unwrap().is_empty() {
+                if !items.is_empty() {
                     break;
                 }
                 omitted += 1;
+            } else {
+                bytes += size;
+                items.push(entry);
             }
             consumed += 1;
         }
-        let more = entries.len() > consumed;
+        let more = entry_count > consumed;
         if more {
             let cursor = uuid::Uuid::new_v4().to_string();
             let mut cursors = CURSORS.get_or_init(Default::default).lock().unwrap();
@@ -179,5 +185,34 @@ impl Request {
             vec![]
         });
         Ok(page)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn byte_limit_skips_oversized_entries_and_resumes_at_first_unreturned_entry() {
+        let args = json!({"connectionId":"test","schema":"public","object":"items"});
+        let request = Request::parse(&args).unwrap();
+        let first = json!({"name":"界","columnDefault":"\n".repeat(70_000)});
+        let page = request
+            .page(
+                "columns",
+                vec![
+                    json!({"name":"large","columnDefault":"x".repeat(MAX_BYTES)}),
+                    first.clone(),
+                    json!({"name":"next","columnDefault":"界".repeat(40_000)}),
+                ],
+            )
+            .unwrap();
+        assert_eq!(page["columns"], json!([first]));
+        assert_eq!(page["omittedEntries"], 1);
+        assert_eq!(page["truncationReasons"], json!(["byteLimit"]));
+        assert!(page.to_string().len() <= MAX_BYTES);
+        let mut next = args;
+        next["cursor"] = page["nextCursor"].clone();
+        assert_eq!(Request::parse(&next).unwrap().position, 2);
     }
 }
