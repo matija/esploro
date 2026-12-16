@@ -34,8 +34,8 @@ vi.mock("@tauri-apps/api/event", () => ({
 // Both editors are CodeMirror, which needs layout jsdom doesn't do. The
 // stand-ins keep the contracts the tabs depend on.
 vi.mock("../features/query-editor/SqlEditor", () => ({
-  SqlEditor: ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
-    <textarea aria-label="SQL editor" value={value} onChange={(e) => onChange(e.target.value)} />
+  SqlEditor: ({ initialValue, onChange }: { initialValue: string; onChange: (v: string) => void }) => (
+    <textarea aria-label="SQL editor" defaultValue={initialValue} onChange={(e) => onChange(e.target.value)} />
   ),
 }));
 

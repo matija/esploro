@@ -33,22 +33,22 @@ vi.mock("./api", () => ({
 // text, reports changes, and runs on ⌘↵.
 vi.mock("./SqlEditor", () => ({
   SqlEditor: ({
-    value,
+    initialValue,
     onChange,
     onRun,
   }: {
-    value: string;
+    initialValue: string;
     onChange: (v: string) => void;
     onRun: (v: string) => void;
   }) => (
     <textarea
       aria-label="SQL editor"
-      value={value}
+      defaultValue={initialValue}
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={(e) => {
         if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
           e.preventDefault();
-          onRun(value);
+          onRun(e.currentTarget.value);
         }
       }}
     />
@@ -160,6 +160,24 @@ beforeEach(() => {
 // ─── Tests ───────────────────────────────────────────────────────────────────
 
 describe("saving a query", () => {
+  it("keeps edits made during a save dirty until the saved text is restored", async () => {
+    const lookup = deferred<SavedQuery>();
+    getSavedQuery.mockReturnValueOnce(lookup.promise);
+    const user = await renderEditor({ ...TAB, queryContext: { sql: SQL, connectionId: "conn-1", savedQueryId: "saved-1" } });
+    const editor = screen.getByLabelText("SQL editor");
+    await user.type(editor, "a");
+    await user.click(screen.getByTitle("Save query (⌘S)"));
+    await user.type(editor, "b");
+    lookup.resolve({ id: "saved-1", name: "Users", sql: SQL } as SavedQuery);
+
+    await screen.findByText('Query "Users" saved');
+    expect(saveQuery).toHaveBeenCalledWith(expect.objectContaining({ sql: SQL + "a" }));
+    expect(useAppStore.getState().tabs[0].isDirty).toBe(true);
+    await user.keyboard("{Backspace}");
+    expect(useAppStore.getState().tabs[0].isDirty).toBe(false);
+  });
+
+
   it.each(["button", "shortcut"])("updates an opened saved query using the %s", async (action) => {
     const user = await renderEditor({ ...TAB, queryContext: { sql: SQL, connectionId: "conn-1", savedQueryId: "saved-1" } });
     const editor = screen.getByLabelText("SQL editor");
@@ -174,6 +192,24 @@ describe("saving a query", () => {
 });
 
 describe("running a query", () => {
+  it("runs the latest edits without rewriting an already dirty tab", async () => {
+    const user = await renderEditor();
+    await user.click(runButton());
+    await screen.findByText("2 rows");
+    const editor = screen.getByLabelText("SQL editor");
+    await user.type(editor, " ");
+    const tabs = useAppStore.getState().tabs;
+    expect(tabs[0].isDirty).toBe(true);
+    await user.type(editor, "select 42;");
+    expect(useAppStore.getState().tabs).toBe(tabs);
+    executeSql.mockResolvedValueOnce([selectResult({ rows: [ROWS[0]] })]);
+    await user.click(runButton());
+    await screen.findByText("1 row");
+    expect(executeSql).toHaveBeenLastCalledWith("session-1", SQL + " select 42;");
+    expect(gridText()).toEqual(["1", "ada@example.com"]);
+  });
+
+
   it("shows no result pane until the first run", async () => {
     await renderEditor();
 

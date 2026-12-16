@@ -15,7 +15,7 @@ import type { QueryError } from "./types";
 import { useAppStore } from "../../store";
 
 interface SqlEditorProps {
-  value: string;
+  initialValue: string;
   onChange: (value: string) => void;
   onRun: (sql: string) => void;
   error: QueryError | null;
@@ -23,7 +23,7 @@ interface SqlEditorProps {
 }
 
 export function SqlEditor({
-  value,
+  initialValue,
   onChange,
   onRun,
   error,
@@ -83,7 +83,7 @@ export function SqlEditor({
   // Initial doc/extensions are read through refs so this effect can have empty deps: re-running
   // it would destroy the view on cleanup without recreating it, leaving the editor non-editable
   // once `extensions` changes (e.g. schema completions load or editor settings change).
-  const initialValueRef = useRef(value);
+  const initialValueRef = useRef(initialValue);
   const extensionsRef = useRef(extensions);
   extensionsRef.current = extensions;
   useEffect(() => {

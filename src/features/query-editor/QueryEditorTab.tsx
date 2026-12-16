@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   lazy,
+  memo,
   Suspense,
 } from "react";
 import { createPortal } from "react-dom";
@@ -270,7 +271,7 @@ function EmptyResultState() {
 
 // ─── ResultPanel ──────────────────────────────────────────────────────────────
 
-function ResultPanel({ results }: { results: QueryResult[] }) {
+const ResultPanel = memo(function ResultPanel({ results }: { results: QueryResult[] }) {
   if (results.length === 0) return null;
 
   return (
@@ -281,7 +282,7 @@ function ResultPanel({ results }: { results: QueryResult[] }) {
       ))}
     </div>
   );
-}
+});
 
 function ResultSection({
   result,
@@ -534,7 +535,16 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
   );
   const rqClient = useQueryClient();
 
-  const [sql, setSql] = useState(tab.queryContext?.sql ?? "");
+  const initialSql = tab.queryContext?.sql ?? "";
+  const currentSql = useRef(initialSql);
+  const savedSql = useRef(initialSql);
+  const [isDirty, setIsDirty] = useState(false);
+
+  const handleChange = useCallback((sql: string) => {
+    currentSql.current = sql;
+    setIsDirty(sql !== savedSql.current);
+  }, []);
+
   const [results, setResults] = useState<QueryResult[]>([]);
   const [error, setError] = useState<import("./types").QueryError | null>(null);
   const [runState, setRunState] = useState<RunState>("idle");
@@ -545,7 +555,6 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
   const isDragging = useRef(false);
   const dragStart = useRef(0);
   const dragStartH = useRef(0);
-  const savedSql = useRef(tab.queryContext?.sql ?? "");
   const savedQueryId = useRef(tab.queryContext?.savedQueryId);
   const runStateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -645,19 +654,19 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
   );
 
   const handleSave = useCallback(
-    async (name: string, folder: string) => {
+    async (name: string, folder: string, sql = currentSql.current) => {
       try {
         savedQueryId.current = await savedQueriesApi.save({ id: savedQueryId.current, name, folder: folder || undefined, sql });
         await rqClient.invalidateQueries({ queryKey: ["saved-queries"] });
         savedSql.current = sql;
-        setTabDirty(tab.id, false);
+        setIsDirty(currentSql.current !== sql);
         toast(`Query "${name}" saved`, "success");
       } catch (e) {
         console.error("Failed to save query", e);
         toast("Failed to save query", "error");
       }
     },
-    [sql, rqClient, tab.id, setTabDirty, toast],
+    [rqClient, toast],
   );
 
   const requestSave = useCallback(async () => {
@@ -666,8 +675,9 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
       return;
     }
     try {
+      const sql = currentSql.current;
       const query = await savedQueriesApi.get(savedQueryId.current);
-      await handleSave(query.name, query.folder ?? "");
+      await handleSave(query.name, query.folder ?? "", sql);
     } catch {
       toast("Failed to load saved query", "error");
     }
@@ -675,8 +685,8 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
 
   // Track dirty state vs saved SQL
   useEffect(() => {
-    setTabDirty(tab.id, sql !== savedSql.current);
-  }, [sql, tab.id, setTabDirty]);
+    setTabDirty(tab.id, isDirty);
+  }, [isDirty, tab.id, setTabDirty]);
 
   // Sync query error state into tab strip (only while tab is not active)
   useEffect(() => {
@@ -739,7 +749,6 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
   }, []);
 
   const hasResults = results.length > 0;
-  const isDirty = sql !== savedSql.current;
   const showResultPane = hasResults || hasEverRun;
 
   return (
@@ -797,7 +806,7 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
         <RunButton
           runState={runState}
           disabled={!sessionId}
-          onClick={() => handleRun(sql)}
+          onClick={() => handleRun(currentSql.current)}
         />
       </div>
 
@@ -813,8 +822,8 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
           }
         >
           <SqlEditor
-            value={sql}
-            onChange={setSql}
+            initialValue={initialSql}
+            onChange={handleChange}
             onRun={handleRun}
             error={error}
             schemaCompletions={schemaCompletions}
