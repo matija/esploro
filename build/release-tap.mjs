@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { checkReleaseCheckout } from "./release-checkout.mjs";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 const repo = "matija/esploro";
@@ -13,17 +14,13 @@ if (process.argv.length > (check ? 3 : 2)) throw new Error("Usage: node build/re
 if ((process.env.GH_REPO || repo) !== repo || (process.env.RELEASE_TAG || version) !== version) {
   throw new Error(`The Homebrew tap requires release ${version} on ${repo}.`);
 }
-if (git("status", "--porcelain")) throw new Error(`Commit or stash changes in ${tap} first.`);
 const tapRemote = /^(?:git@github\.com:|(?:https|ssh):\/\/(?:git@)?github\.com\/)matija\/homebrew-tap(?:\.git)?$/;
 for (const args of [[], ["--push"]]) {
   if (!tapRemote.test(git("remote", "get-url", "--all", ...args, "origin"))) {
     throw new Error(`Set origin in ${tap} to matija/homebrew-tap.`);
   }
 }
-const branch = git("ls-remote", "--symref", "origin", "HEAD").match(/^ref: refs\/heads\/(\S+)\s+HEAD/m)?.[1];
-if (!branch || git("branch", "--show-current") !== branch) throw new Error(`Check out the tap's default branch (${branch || "unknown"}) first.`);
-git("fetch", "--quiet", "origin", branch);
-if (git("rev-parse", "HEAD") !== git("rev-parse", "FETCH_HEAD")) throw new Error(`Sync ${tap} with origin/${branch} first (git pull --ff-only or git push).`);
+const branch = checkReleaseCheckout(tap);
 if (check) {
   console.log(`Homebrew tap ready: ${tap}`);
   process.exit(0);

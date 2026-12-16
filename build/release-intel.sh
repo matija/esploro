@@ -19,7 +19,8 @@ step "Building (x86_64-apple-darwin)..."
 CI=true npm run tauri build -- --target x86_64-apple-darwin
 
 BUNDLE_DIR="target/x86_64-apple-darwin/release/bundle"
-DMG=$(ls -t "$BUNDLE_DIR/dmg/"*.dmg | head -1)
+DMG="$BUNDLE_DIR/dmg/Esploro_${RELEASE_VERSION}_x64.dmg"
+[[ -f "$DMG" ]] || { err "DMG not found: $DMG"; exit 1; }
 APP_TAR_ORIG="$BUNDLE_DIR/macos/Esploro.app.tar.gz"
 APP_TAR_SIG="$APP_TAR_ORIG.sig"
 APP_TAR="$BUNDLE_DIR/macos/Esploro-x86_64.app.tar.gz"
