@@ -1424,7 +1424,7 @@ dependencies = [
 
 [[package]]
 name = "esploro"
-version = "0.12.2"
+version = "0.12.3"
 dependencies = [
  "chrono",
  "deadpool-postgres",
