@@ -26,23 +26,27 @@ function formatAge(timestamp: number): string {
 }
 
 function RecentRow({ item }: { item: RecentObject }) {
-  const { addTab, activeSessions } = useAppStore();
+  const { addTab, activeSessions, profiles } = useAppStore();
+  const liveSession = item.connectionId ? activeSessions[item.connectionId] : undefined;
+  const disabled = item.type !== "query" && !liveSession;
+  const connection = profiles.find((profile) => profile.id === item.connectionId);
+  const label = disabled
+    ? `${item.title} — ${connection ? `Connect to ${connection.displayName} first` : "Connection unavailable"}`
+    : item.title;
 
   function handleClick() {
     if (item.type === "table" || item.type === "view") {
-      const sessionId = item.connectionId
-        ? (activeSessions[item.connectionId] ?? item.sessionId)
-        : (item.sessionId ?? Object.values(activeSessions)[0]);
-      if (!item.connectionId || !item.schema || !item.table || !item.database) return;
+      if (!liveSession || !item.connectionId || !item.schema || !item.table || !item.database) return;
       addTab({
         type: "table",
         title: item.title,
-        sessionId,
+        sessionId: liveSession,
         tableContext: {
           database: item.database,
           schema: item.schema,
           table: item.table,
           connectionId: item.connectionId,
+          isView: item.type === "view",
         },
       });
     } else if (item.type === "query") {
@@ -62,15 +66,18 @@ function RecentRow({ item }: { item: RecentObject }) {
   return (
     <button
       type="button"
+      disabled={disabled}
+      title={label}
+      aria-label={label}
       onClick={handleClick}
       className={cn(
         "group flex w-full items-center gap-2 rounded-[var(--radius-control)] px-2 py-1.5",
         "text-left transition-colors duration-[var(--motion-fast)]",
-        "hover:bg-hover active:bg-pressed",
+        "enabled:hover:bg-hover enabled:active:bg-pressed disabled:opacity-50",
       )}
     >
       {objectIcon(item.type)}
-      <ObjectName name={item.title} className="flex-1 text-[13px] text-label" />
+      <ObjectName name={item.title} className="pointer-events-none flex-1 text-[13px] text-label" />
       <span className="shrink-0 text-[11px] text-tertiary tabular-nums opacity-0 group-hover:opacity-100 transition-opacity duration-[var(--motion-fast)]">
         {formatAge(item.timestamp)}
       </span>

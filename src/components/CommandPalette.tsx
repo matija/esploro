@@ -150,7 +150,6 @@ export function CommandPalette() {
                 table: table.name,
                 database: db,
                 connectionId,
-                sessionId,
               });
             },
           });
@@ -177,7 +176,6 @@ export function CommandPalette() {
                 table: viewName,
                 database: db,
                 connectionId,
-                sessionId,
               });
             },
           });

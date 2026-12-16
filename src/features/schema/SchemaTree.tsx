@@ -1279,7 +1279,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
           table: node.name,
           database: node.database,
           connectionId,
-          sessionId,
         });
       }
     } else if (node.kind === "role") {
@@ -1360,7 +1359,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
       table: node.name,
       database: node.database,
       connectionId,
-      sessionId,
     });
   }
 
