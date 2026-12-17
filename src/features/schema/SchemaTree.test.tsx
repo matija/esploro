@@ -1,7 +1,7 @@
 import { deferred } from "../../test/deferred";
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { ToastProvider } from "../../components/Toast";
 import { ConfirmProvider } from "../../components/ConfirmDialog";
@@ -153,6 +153,11 @@ function errorRow(): HTMLElement {
 beforeAll(() => {
   // The tree scrolls the focused row into view; jsdom has no layout for it.
   Element.prototype.scrollIntoView ??= () => {};
+  globalThis.ResizeObserver ??= class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
 });
 
 beforeEach(() => {
@@ -255,6 +260,54 @@ describe("lazy expansion", () => {
     expect(row("id").textContent).toBe("idPKint4");
     // Nullable, non-key column: `?` badge, no PK/FK.
     expect(row("email").textContent).toBe("email?text");
+  });
+
+  it("keeps a large table list bounded while navigating and filtering", async ({ onTestFinished }) => {
+    const rect = vi.spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockReturnValue(new DOMRect(0, 0, 240, 25.5));
+    onTestFinished(() => { rect.mockRestore(); });
+    listObjects.mockResolvedValue({
+      ...OBJECTS,
+      tables: Array.from({ length: 2000 }, (_, i) => ({
+        name: `table_${i}`,
+        estimatedRowCount: i,
+      })),
+    });
+    const user = userEvent.setup();
+    const { container } = renderWithProviders(
+      <div data-sidebar-scroll>
+        <SchemaTree sessionId="session-1" connectionId="conn-1" />
+      </div>,
+    );
+    const sidebar = container.firstElementChild as HTMLElement;
+    Object.defineProperty(sidebar, "offsetHeight", { value: 500 });
+    await screen.findByText("public");
+    await expandRow(user, "public");
+    await screen.findByText("Tables");
+    const tables = row("Tables");
+    await user.click(tables);
+
+    expect(await screen.findByText("table_0")).toBeDefined();
+    expect(document.activeElement).toBe(tables);
+    expect(screen.queryByText("table_1999")).toBeNull();
+    expect(container.querySelectorAll('[role="treeitem"]').length).toBeLessThan(80);
+
+    fireEvent.scroll(sidebar, { target: { scrollTop: 50600 } });
+    expect(await screen.findByText("table_1999")).toBeDefined();
+    expect(screen.queryByText("table_0")).toBeNull();
+    fireEvent.keyDown(tables, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(screen.getByRole("tree"));
+    expect(await screen.findByText("table_0")).toBeDefined();
+
+    const filter = screen.getByLabelText("Filter tables");
+    await user.type(filter, "table_1999");
+    await waitFor(() => expect(screen.queryByText("Tables")).toBeNull());
+    expect(screen.getByText("table_1999")).toBeDefined();
+    sidebar.scrollTop = 0;
+    await user.clear(filter);
+    expect(await screen.findByText("table_0")).toBeDefined();
+    expect(document.activeElement).toBe(filter);
+    expect(listObjects).toHaveBeenCalledTimes(1);
   });
 
   it("stops fetching a level again once it is collapsed and re-expanded", async () => {

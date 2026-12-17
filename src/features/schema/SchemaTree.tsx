@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useRef, useDeferredValue } from "react";
+import { useState, useEffect, useMemo, useDeferredValue } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
@@ -27,6 +27,7 @@ import { useConfirm } from "../../components/ConfirmDialog";
 import { ObjectName } from "../../components/ObjectName";
 import { fuzzyScore } from "../../lib/fuzzy";
 import { withSessionRetry } from "../../lib/sessionRetry";
+import { SchemaRows, type FlatItem } from "./SchemaRows";
 import { schemaApi } from "./api";
 import { rolesApi } from "../roles/api";
 import type { TreeNode, SchemaObjects, ColumnDef, GroupLabel } from "./types";
@@ -743,7 +744,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [showCreateRole, setShowCreateRole] = useState(false);
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
-  const rowsRef = useRef<HTMLDivElement>(null);
 
   const [refreshingKeys, setRefreshingKeys] = useState<ReadonlySet<string>>(new Set());
 
@@ -891,7 +891,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
 
   // ── Build flat list ──────────────────────────────────────────────────────────
 
-  type FlatItem = { key: string; node: TreeNode };
   const items = useMemo(() => {
     const items: FlatItem[] = [];
     const trimmedSearchQuery = deferredSearchQuery.trim();
@@ -1153,18 +1152,12 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
     ? items.findIndex(({ key }) => key === focusedKey)
     : -1;
 
-  useEffect(() => {
-    if (focusedIndex >= 0 && rowsRef.current) {
-      const child = rowsRef.current.children[focusedIndex] as HTMLElement | undefined;
-      child?.scrollIntoView({ block: "nearest" });
-    }
-  }, [focusedIndex]);
-
-  function handleKeyDown(e: React.KeyboardEvent) {
+  function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
     if (e.target instanceof HTMLInputElement) return;
 
     const navItems = items.filter(({ node }) => isNavigable(node));
     if (navItems.length === 0) return;
+    if (e.key.startsWith("Arrow")) e.currentTarget.focus({ preventScroll: true });
 
     switch (e.key) {
       case "ArrowDown": {
@@ -1429,6 +1422,7 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
           <Search size={10} className="text-secondary shrink-0" />
           <input
             aria-label="Filter tables"
+            onFocus={() => setFocusedKey(null)}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter tables…"
@@ -1456,17 +1450,16 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
       </div>
 
       {/* Tree nodes */}
-      <div ref={rowsRef}>
-        {deferredSearchQuery.trim() && items.length === 0 && (
-          <div className="px-3 py-2 text-xs text-secondary">
-            No tables matching "{searchQuery}"
-          </div>
-        )}
-        {items.map(({ key, node }) => {
+      {deferredSearchQuery.trim() && items.length === 0 && (
+        <div className="px-3 py-2 text-xs text-secondary">
+          No tables matching "{searchQuery}"
+        </div>
+      )}
+      <SchemaRows items={items} focusedIndex={focusedIndex}>
+        {({ key, node }) => {
           const nkey = keyForNode(node);
           return (
             <TreeRow
-              key={key}
               node={node}
               isExpanded={nkey ? isExp(nkey) : false}
               isFocused={key === focusedKey}
@@ -1483,8 +1476,8 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
               onAction={(action) => handleAction(node, action, key)}
             />
           );
-        })}
-      </div>
+        }}
+      </SchemaRows>
 
       {/* Context menu */}
       {contextMenu && (

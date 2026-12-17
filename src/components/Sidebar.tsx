@@ -129,7 +129,7 @@ export function Sidebar() {
         {/* No drag region here — the 38px title bar in AppShell handles window
          * dragging. Marking the scrollable body as a drag region steals
          * scrollbar drags (Tauri intercepts them as window drags). */}
-        <div className="flex-1 overflow-y-auto pt-2 pb-4">
+        <div data-sidebar-scroll className="flex-1 overflow-y-auto pt-2 pb-4">
           <SidebarSection
             title="Connections"
             action={
