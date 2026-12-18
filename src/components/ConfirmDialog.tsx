@@ -1,6 +1,7 @@
 import {
   createContext,
   useCallback,
+  useEffect,
   use,
   useMemo,
   useRef,
@@ -33,30 +34,29 @@ export function useConfirm() {
   return ctx.confirm;
 }
 
-interface PendingConfirm {
-  options: ConfirmOptions;
-  resolve: (result: boolean) => void;
-}
-
 export function ConfirmProvider({ children }: { children: ReactNode }) {
-  const [pending, setPending] = useState<PendingConfirm | null>(null);
+  const [opts, setOptions] = useState<ConfirmOptions | null>(null);
+  const pending = useRef<((result: boolean) => void) | null>(null);
   const confirmBtnRef = useRef<HTMLButtonElement>(null);
 
   const confirm = useCallback((options: ConfirmOptions): Promise<boolean> => {
+    if (pending.current) return Promise.resolve(false);
     return new Promise((resolve) => {
-      setPending({ options, resolve });
+      pending.current = resolve;
+      setOptions(options);
     });
   }, []);
 
-  const handleResolve = useCallback(
-    (result: boolean) => {
-      pending?.resolve(result);
-      setPending(null);
-    },
-    [pending],
-  );
+  useEffect(() => () => {
+    pending.current?.(false);
+    pending.current = null;
+  }, []);
 
-  const opts = pending?.options;
+  function handleResolve(result: boolean) {
+    pending.current?.(result);
+    pending.current = null;
+    setOptions(null);
+  }
 
   const value = useMemo(() => ({ confirm }), [confirm]);
 
@@ -64,7 +64,7 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
     <ConfirmContext.Provider value={value}>
       {children}
       <Dialog.Root
-        open={pending !== null}
+        open={opts !== null}
         onOpenChange={(open) => {
           if (!open) handleResolve(false);
         }}
