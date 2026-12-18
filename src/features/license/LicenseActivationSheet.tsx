@@ -1,8 +1,13 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { licenseApi, LICENSE_STATUS_KEY } from './api';
+
+type Activation =
+  | { phase: 'idle' | 'activated' }
+  | { phase: 'pending'; request: Promise<unknown> }
+  | { phase: 'failed'; error: string };
 
 interface Props {
   open: boolean;
@@ -12,30 +17,36 @@ interface Props {
 export function LicenseActivationSheet({ open, onClose }: Props) {
   const queryClient = useQueryClient();
   const [key, setKey] = useState('');
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
-  const [activated, setActivated] = useState(false);
+  const [activation, setActivation] = useState<Activation>({ phase: 'idle' });
+  const loading = activation.phase === 'pending';
+  const activated = activation.phase === 'activated';
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
 
   function handleClose() {
-    onClose();
     setKey('');
-    setError(null);
-    setActivated(false);
+    setActivation({ phase: 'idle' });
+    closeRef.current();
   }
 
+  useEffect(() => {
+    if (!open || !activated) return;
+    const timer = setTimeout(handleClose, 1200);
+    return () => clearTimeout(timer);
+  }, [open, activated]);
+
   async function handleActivate() {
-    if (!key.trim()) return;
-    setError(null);
-    setLoading(true);
+    if (!key.trim() || loading || activated) return;
+    const request = licenseApi.activate(key.trim());
+    setActivation({ phase: 'pending', request });
     try {
-      const status = await licenseApi.activate(key.trim());
+      const status = await request;
       queryClient.setQueryData(LICENSE_STATUS_KEY, status);
-      setActivated(true);
-      setTimeout(handleClose, 1200);
+      setActivation((current) => current.phase === 'pending' && current.request === request
+        ? { phase: 'activated' } : current);
     } catch (e) {
-      setError(String(e));
-    } finally {
-      setLoading(false);
+      setActivation((current) => current.phase === 'pending' && current.request === request
+        ? { phase: 'failed', error: String(e) } : current);
     }
   }
 
@@ -46,6 +57,7 @@ export function LicenseActivationSheet({ open, onClose }: Props) {
         <Dialog.Content
           className="fixed right-0 top-0 h-full w-80 z-50 flex flex-col
             bg-content border-l border-separator shadow-2xl"
+          aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-separator">
@@ -68,6 +80,7 @@ export function LicenseActivationSheet({ open, onClose }: Props) {
               <label htmlFor="license-key-input" className="text-xs text-secondary">License Key</label>
               <textarea
                 id="license-key-input"
+                disabled={loading || activated}
                 value={key}
                 onChange={(e) => setKey(e.target.value)}
                 onKeyDown={(e) => {
@@ -84,7 +97,7 @@ export function LicenseActivationSheet({ open, onClose }: Props) {
               />
             </div>
 
-            {error && <p className="text-xs text-destructive">{error}</p>}
+            {activation.phase === 'failed' && <p role="alert" className="text-xs text-destructive">{activation.error}</p>}
             {activated && (
               <p className="text-xs text-success">
                 License activated successfully!

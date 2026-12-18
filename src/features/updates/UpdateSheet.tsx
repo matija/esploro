@@ -10,6 +10,12 @@ interface ProgressPayload {
   total?: number;
 }
 
+type InstallState =
+  | { phase: 'idle' | 'restarting' }
+  | { phase: 'installing'; progress: number }
+  | { phase: 'error'; error: string }
+  | { phase: 'done'; error?: string };
+
 interface Props {
   open: boolean;
   currentVersion: string;
@@ -19,55 +25,54 @@ interface Props {
 }
 
 export function UpdateSheet({ open, currentVersion, updateVersion, notes, onClose }: Props) {
-  const [phase, setPhase] = useState<'idle' | 'installing' | 'done' | 'restarting' | 'error'>('idle');
-  const [progress, setProgress] = useState(0);
-  const [error, setError] = useState<string | null>(null);
+  const [state, setState] = useState<InstallState>({ phase: 'idle' });
+  const { phase } = state;
+  const busy = phase === 'installing' || phase === 'restarting';
+  const progress = state.phase === 'installing' ? state.progress : 100;
+  const error = 'error' in state ? state.error : null;
 
   async function handleInstall() {
-    setPhase('installing');
-    setProgress(0);
-    setError(null);
-
-    const unlisten = await listen<ProgressPayload>('update:progress', ({ payload }) => {
-      if (payload.total) {
-        setProgress(Math.round((payload.downloaded / payload.total) * 100));
-      }
-    });
-
+    if (busy || phase === 'done') return;
+    setState({ phase: 'installing', progress: 0 });
+    let unlisten: (() => void) | undefined;
     try {
+      unlisten = await listen<ProgressPayload>('update:progress', ({ payload }) => {
+        if (!payload.total) return;
+        const percent = Math.min(100, Math.round((payload.downloaded / payload.total) * 100));
+        setState((current) => current.phase === 'installing'
+          ? { ...current, progress: Math.max(current.progress, percent) }
+          : current);
+      });
       await updatesApi.installUpdate();
-      setProgress(100);
-      setPhase('done');
+      setState({ phase: 'done' });
     } catch (e) {
-      setError(String(e));
-      setPhase('error');
+      setState({ phase: 'error', error: String(e) });
     } finally {
-      unlisten();
+      unlisten?.();
     }
   }
 
   async function handleRelaunch() {
-    setPhase('restarting');
-    setError(null);
-
+    if (phase !== 'done') return;
+    setState({ phase: 'restarting' });
     try {
       await relaunch();
     } catch (e) {
-      setError(`Failed to restart: ${String(e)}`);
-      setPhase('done');
+      setState({ phase: 'done', error: `Failed to restart: ${String(e)}` });
     }
   }
 
   return (
     <Dialog.Root
       open={open}
-      onOpenChange={(v) => !v && phase !== 'installing' && phase !== 'restarting' && onClose()}
+      onOpenChange={(v) => !v && !busy && onClose()}
     >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 bg-black/40 z-50" />
         <Dialog.Content
           className="fixed right-0 top-0 h-full w-80 z-50 flex flex-col
             bg-content border-l border-separator shadow-2xl"
+          aria-describedby={undefined}
           onOpenAutoFocus={(e) => e.preventDefault()}
         >
           <div className="flex items-center justify-between px-5 pt-5 pb-4 border-b border-separator">
@@ -79,7 +84,7 @@ export function UpdateSheet({ open, currentVersion, updateVersion, notes, onClos
                 type="button"
                 className="p-1 rounded text-secondary hover:text-label hover:bg-control transition-colors disabled:opacity-40"
                 title="Close"
-                disabled={phase === 'installing' || phase === 'restarting'}
+                disabled={busy}
               >
                 <X size={14} />
               </button>
@@ -114,7 +119,7 @@ export function UpdateSheet({ open, currentVersion, updateVersion, notes, onClos
               </div>
             )}
 
-            {error && <p className="text-xs text-destructive">{error}</p>}
+            {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
 
             <div className="flex gap-2 mt-auto">
               {phase === 'done' || phase === 'restarting' ? (
@@ -138,7 +143,7 @@ export function UpdateSheet({ open, currentVersion, updateVersion, notes, onClos
                   {phase === 'installing' ? 'Installing…' : 'Download & Install'}
                 </button>
               )}
-              {phase !== 'done' && (
+              {phase !== 'done' && phase !== 'restarting' && (
                 <button
                   type="button"
                   onClick={onClose}

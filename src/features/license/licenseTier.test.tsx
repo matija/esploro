@@ -1,12 +1,15 @@
-import { screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { LicenseStatus, LicenseTier } from "./types";
 import { renderWithProviders } from "../../test/renderWithProviders";
 import { useAppStore } from "../../store";
+import { deferred } from "../../test/deferred";
+import { LicenseActivationSheet } from "./LicenseActivationSheet";
 import { LicenseBanner } from "./LicenseBanner";
 import { LicenseSettings } from "./LicenseSettings";
 
 let status: LicenseStatus;
+const activate = vi.fn<() => Promise<LicenseStatus>>();
 
 const dismissBanner = vi.fn(() => Promise.resolve());
 const openPricingPage = vi.fn(() => Promise.resolve());
@@ -20,7 +23,7 @@ vi.mock("./api", () => ({
     // The shell reports its connection count on mount and writes the answer
     // into the same cache entry; echoing the fixture keeps the tier stable.
     notifyConnectionCount: () => Promise.resolve(status),
-    activate: () => Promise.resolve(status),
+    activate: () => activate(),
     deactivate: () => Promise.resolve(status),
     answerUsageDialog: () => Promise.resolve(status),
     dismissBanner: () => dismissBanner(),
@@ -71,6 +74,7 @@ beforeAll(() => {
 
 beforeEach(() => {
   status = licenseStatus();
+  activate.mockReset().mockResolvedValue(status);
   dismissBanner.mockClear();
   openPricingPage.mockClear();
   useAppStore.setState({
@@ -204,4 +208,24 @@ describe("license settings", () => {
     expect(screen.queryByText("No license")).toBeNull();
     expect(screen.queryByText("Commercial")).toBeNull();
   });
+});
+
+it("ignores late activation feedback after closing and reopening the sheet", async () => {
+  const user = userEvent.setup();
+  const pending = deferred<LicenseStatus>();
+  activate.mockReturnValueOnce(pending.promise);
+  const close = vi.fn();
+  const sheet = (open: boolean) => <LicenseActivationSheet open={open} onClose={close} />;
+  const { rerender } = renderWithProviders(sheet(true));
+  await user.type(screen.getByLabelText("License Key"), "first");
+  await user.keyboard("{Meta>}{Enter}{Enter}{/Meta}");
+  expect(activate).toHaveBeenCalledOnce();
+  await user.click(screen.getByTitle("Close"));
+  rerender(sheet(false));
+  rerender(sheet(true));
+  await user.type(screen.getByLabelText("License Key"), "second");
+  await act(async () => pending.reject(new Error("first key failed")));
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByLabelText("License Key")).toHaveProperty("value", "second");
+  expect(close).toHaveBeenCalledOnce();
 });

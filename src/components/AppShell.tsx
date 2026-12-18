@@ -500,7 +500,7 @@ export function AppShell() {
       <UsageTypeDialog />
       {updateInfo && (
         <UpdateSheet
-          key={String(updateSheetOpen)}
+          key={updateInfo.version}
           open={updateSheetOpen}
           currentVersion={__APP_VERSION__}
           updateVersion={updateInfo.version}
