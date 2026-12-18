@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { Activity, useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -14,7 +14,7 @@ import { useToast } from "../../components/Toast";
 import { cn } from "../../lib/utils";
 import { rolesApi } from "./api";
 import { ApplyResultSummary } from "./ApplyResultSummary";
-import { SCHEMA_PRIVILEGES, TABLE_PRIVILEGES } from "./privileges";
+import { remainingChanges, SCHEMA_PRIVILEGES, TABLE_PRIVILEGES } from "./privileges";
 import type {
   AlterRoleRequest,
   MembershipOp,
@@ -32,8 +32,8 @@ const BOOL_ATTRS: { key: keyof AlterRoleRequest; label: string }[] = [
   { key: "inherit", label: "Inherit" },
 ];
 
-function privilegeOpKey(op: PrivilegeOp) {
-  return `${op.objectType}:${op.schema}:${op.name}:${op.privilege}`;
+function privilegeOpKey(op: Omit<PrivilegeOp, "op">) {
+  return JSON.stringify([op.objectType, op.schema, op.name, op.privilege]);
 }
 
 interface Props {
@@ -45,11 +45,13 @@ type PanelTab = "attributes" | "members" | "privileges";
 // ── Attributes Tab ─────────────────────────────────────────────────────────────
 
 function AttributesTab({
+  onDirty,
   roleName,
   role,
   sessionId,
   onRefresh,
 }: {
+  onDirty: (dirty: boolean) => void;
   roleName: string;
   role: RoleSummary;
   sessionId: string;
@@ -68,11 +70,12 @@ function AttributesTab({
   const isDirty =
     Object.keys(draft).length > 0 ||
     password !== "";
+  useEffect(() => onDirty(isDirty), [isDirty, onDirty]);
 
   function toggleAttr(key: keyof AlterRoleRequest, current: boolean) {
     setDraft((d) => {
       const next = { ...d };
-      if (next[key] === !current) {
+      if (role[key as keyof RoleSummary] === !current) {
         delete next[key];
       } else {
         (next[key] as boolean) = !current;
@@ -118,7 +121,7 @@ function AttributesTab({
   }
 
   return (
-    <div className="flex flex-col gap-5 p-5 max-w-lg">
+    <div inert={applying} className="flex flex-col gap-5 p-5 max-w-lg">
       {/* Boolean attributes */}
       <div className="space-y-1">
         {BOOL_ATTRS.map(({ key, label }) => {
@@ -134,6 +137,8 @@ function AttributesTab({
             >
               <button
                 type="button"
+                aria-label={label}
+                aria-pressed={val}
                 onClick={() => toggleAttr(key, effectiveValue(key))}
                 className={cn(
                   "shrink-0 transition-colors",
@@ -292,10 +297,12 @@ function buildAlterSql(roleName: string, req: AlterRoleRequest): string {
 // ── Members Tab ────────────────────────────────────────────────────────────────
 
 function MembersTab({
+  onDirty,
   roleName,
   sessionId,
   onRefresh,
 }: {
+  onDirty: (dirty: boolean) => void;
   roleName: string;
   sessionId: string;
   onRefresh: () => void;
@@ -427,22 +434,10 @@ function MembersTab({
         error: r.error,
       }));
       setApplyResults(formatted);
-      const allOk = results.every((r) => !r.error);
-      if (allOk) {
-        setPendingOps([]);
-        void refetchMembers();
-        onRefresh();
-      } else {
-        const failedOps = new Set(
-          results
-            .filter((r) => r.error)
-            .map((r) => `${r.op}:${r.role}:${r.member}`),
-        );
-        setPendingOps((ops) =>
-          ops.filter((op) => failedOps.has(`${op.op}:${op.role}:${op.member}`)),
-        );
-        void refetchMembers();
-      }
+      const remaining = remainingChanges(pendingOps, results);
+      setPendingOps(remaining);
+      await refetchMembers();
+      if (!remaining.length) onRefresh();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
     } finally {
@@ -471,9 +466,10 @@ function MembersTab({
   }, [allRolesData, memberOf, roleName, addMemberOfSearch]);
 
   const isDirty = pendingOps.length > 0;
+  useEffect(() => onDirty(isDirty), [isDirty, onDirty]);
 
   return (
-    <div className="flex flex-col gap-5 p-5 max-w-lg">
+    <div inert={applying} className="flex flex-col gap-5 p-5 max-w-lg">
       {/* Members list (roles/users that belong to this role) */}
       <div>
         <div className="flex items-center justify-between mb-2">
@@ -660,9 +656,11 @@ function MembersTab({
 // ── Privileges Tab ─────────────────────────────────────────────────────────────
 
 function PrivilegesTab({
+  onDirty,
   roleName,
   sessionId,
 }: {
+  onDirty: (dirty: boolean) => void;
   roleName: string;
   sessionId: string;
 }) {
@@ -678,16 +676,16 @@ function PrivilegesTab({
     queryFn: () => rolesApi.listRolePrivileges(sessionId, roleName),
   });
 
-  // pendingOps: maps "type:schema:name:priv" -> PrivilegeOp
   const [pendingOps, setPendingOps] = useState<Map<string, PrivilegeOp>>(new Map());
   const [applying, setApplying] = useState(false);
   const [applyResults, setApplyResults] = useState<
     { sql: string; error: string | null }[] | null
   >(null);
+  useEffect(() => onDirty(pendingOps.size > 0), [pendingOps.size, onDirty]);
   const [expandedSchemas, setExpandedSchemas] = useState<Set<string>>(new Set());
 
   function hasPrivilege(objectType: "table" | "schema", schema: string, name: string, priv: string): boolean {
-    const key = `${objectType}:${schema}:${name}:${priv}`;
+    const key = privilegeOpKey({ objectType, schema, name, privilege: priv });
     const pending = pendingOps.get(key);
     if (pending) return pending.op === "grant";
 
@@ -736,26 +734,9 @@ function PrivilegesTab({
     setApplying(true);
     try {
       const results = await rolesApi.manageRolePrivileges(sessionId, roleName, ops);
-      setApplyResults(results.map((r) => ({ sql: r.sql, error: r.error })));
-      const failedSqls = new Set(results.filter((r) => r.error).map((r) => r.sql));
-      setPendingOps((prev) => {
-        const next = new Map<string, PrivilegeOp>();
-        for (const [k, op] of prev) {
-          const buildSql = (o: PrivilegeOp) =>
-            o.op === "grant"
-              ? o.objectType === "table"
-                ? `GRANT ${o.privilege} ON "${o.schema}"."${o.name}" TO "${roleName}"`
-                : `GRANT ${o.privilege} ON SCHEMA "${o.schema}" TO "${roleName}"`
-              : o.objectType === "table"
-                ? `REVOKE ${o.privilege} ON "${o.schema}"."${o.name}" FROM "${roleName}"`
-                : `REVOKE ${o.privilege} ON SCHEMA "${o.schema}" FROM "${roleName}"`;
-          if (failedSqls.has(buildSql(op))) {
-            next.set(k, op);
-          }
-        }
-        return next;
-      });
-      void refetchPrivs();
+      setApplyResults(results);
+      setPendingOps(new Map(remainingChanges([...pendingOps], results)));
+      await refetchPrivs();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
     } finally {
@@ -800,7 +781,7 @@ function PrivilegesTab({
   const isDirty = pendingOps.size > 0;
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div inert={applying} className="flex flex-col h-full overflow-hidden">
       <div className="flex-1 overflow-y-auto">
         {/* Schema grants */}
         {schemaGrants.length > 0 && (
@@ -821,11 +802,13 @@ function PrivilegesTab({
                     <td className="py-1.5 pr-3 text-label font-mono">{g.schema}</td>
                     {SCHEMA_PRIVILEGES.map((priv) => {
                       const checked = hasPrivilege("schema", g.schema, g.schema, priv);
-                      const pending = pendingOps.has(`schema:${g.schema}:${g.schema}:${priv}`);
+                      const pending = pendingOps.has(privilegeOpKey({ objectType: "schema", schema: g.schema, name: g.schema, privilege: priv }));
                       return (
                         <td key={priv} className="text-center py-1.5 px-2">
                           <button
                             type="button"
+                            aria-label={`${priv} on schema ${g.schema}`}
+                            aria-pressed={checked}
                             onClick={() => togglePrivilege("schema", g.schema, g.schema, priv)}
                             className={cn(
                               "transition-colors",
@@ -886,11 +869,13 @@ function PrivilegesTab({
                       <td className="py-1.5 pr-3 text-label font-mono">{table}</td>
                       {TABLE_PRIVILEGES.map((priv) => {
                         const checked = hasPrivilege("table", schema, table, priv);
-                        const pending = pendingOps.has(`table:${schema}:${table}:${priv}`);
+                        const pending = pendingOps.has(privilegeOpKey({ objectType: "table", schema, name: table, privilege: priv }));
                         return (
                           <td key={priv} className="text-center py-1.5 px-1">
                             <button
                               type="button"
+                              aria-label={`${priv} on table ${schema}.${table}`}
+                              aria-pressed={checked}
                               onClick={() => togglePrivilege("table", schema, table, priv)}
                               className={cn(
                                 "transition-colors",
@@ -959,6 +944,11 @@ export function RoleDetailPanel({ tab }: Props) {
   const sessionId = activeSessions[connectionId] ?? "";
 
   const [activeTab, setActiveTab] = useState<PanelTab>("attributes");
+  const [attributesDirty, setAttributesDirty] = useState(false);
+  const [membersDirty, setMembersDirty] = useState(false);
+  const [privilegesDirty, setPrivilegesDirty] = useState(false);
+  const dirty = attributesDirty || membersDirty || privilegesDirty;
+  useEffect(() => useAppStore.getState().setTabDirty(tab.id, dirty), [tab.id, dirty]);
 
   const { data: rolesData, isLoading: roleLoading } = useQuery({
     queryKey: ["roles", sessionId],
@@ -1043,26 +1033,35 @@ export function RoleDetailPanel({ tab }: Props) {
 
       {/* Content */}
       <div className="flex-1 overflow-auto">
-        {activeTab === "attributes" && (
-          <AttributesTab
-            roleName={roleName}
-            role={role}
-            sessionId={sessionId}
-            onRefresh={handleRefresh}
-          />
+        {(activeTab === "attributes" || attributesDirty) && (
+          <Activity mode={activeTab === "attributes" ? "visible" : "hidden"}>
+            <AttributesTab
+              onDirty={setAttributesDirty}
+              roleName={roleName}
+              role={role}
+              sessionId={sessionId}
+              onRefresh={handleRefresh}
+            />
+          </Activity>
         )}
-        {activeTab === "members" && (
-          <MembersTab
-            roleName={roleName}
-            sessionId={sessionId}
-            onRefresh={handleRefresh}
-          />
+        {(activeTab === "members" || membersDirty) && (
+          <Activity mode={activeTab === "members" ? "visible" : "hidden"}>
+            <MembersTab
+              onDirty={setMembersDirty}
+              roleName={roleName}
+              sessionId={sessionId}
+              onRefresh={handleRefresh}
+            />
+          </Activity>
         )}
-        {activeTab === "privileges" && (
-          <PrivilegesTab
-            roleName={roleName}
-            sessionId={sessionId}
-          />
+        {(activeTab === "privileges" || privilegesDirty) && (
+          <Activity mode={activeTab === "privileges" ? "visible" : "hidden"}>
+            <PrivilegesTab
+              onDirty={setPrivilegesDirty}
+              roleName={roleName}
+              sessionId={sessionId}
+            />
+          </Activity>
         )}
       </div>
     </div>

@@ -487,3 +487,52 @@ describe("the unsaved-edit guard", () => {
     expect(screen.queryByText("Discard unsaved changes?")).toBe(null);
   });
 });
+
+describe("privilege drafts", () => {
+  it("keeps role changes through navigation and removes a reverted attribute", async () => {
+    fakeCommands.listRoles.mockResolvedValue([{
+      name: "reader", isSuperuser: false, inherit: true, createRole: false,
+      createDb: false, canLogin: false, replication: false, bypassRls: false,
+      connLimit: -1, validUntil: null,
+    }]);
+    useAppStore.getState().addTab({
+      type: "role", title: "reader", roleContext: { roleName: "reader", connectionId: PROFILE.id },
+    });
+    const user = renderShell();
+    await user.click(await screen.findByRole("button", { name: "Login" }));
+    await user.click(screen.getByRole("button", { name: "Members" }));
+    await user.click(tab("Welcome"));
+    expect(within(tab("reader")).getByLabelText("Unsaved changes")).toBeDefined();
+    await user.click(tab("reader"));
+    await user.click(screen.getByRole("button", { name: "Attributes" }));
+    const login = screen.getByRole("button", { name: "Login", pressed: true });
+    await user.click(login);
+    expect(within(tab("reader")).queryByLabelText("Unsaved changes")).toBeNull();
+    expect(fakeCommands.alterRole).not.toHaveBeenCalled();
+  });
+
+  it("keeps only failed grants regardless of SQL quoting", async () => {
+    const grantee = 'team"one';
+    fakeCommands.listTablePrivileges.mockResolvedValue([{ grantee, privileges: [] }]);
+    fakeCommands.manageTablePrivileges.mockResolvedValueOnce([
+      { sql: 'GRANT SELECT ON "public"."users" TO "team""one"', error: null },
+      { sql: 'GRANT INSERT ON "public"."users" TO "team""one"', error: "permission denied" },
+    ]);
+    useAppStore.setState({ tabs: [WELCOME_TAB, TABLE_TAB], activeTabId: TABLE_TAB.id });
+    const user = renderShell();
+    await user.click(screen.getByRole("button", { name: "Privileges" }));
+    await user.click(await screen.findByRole("button", { name: `SELECT for ${grantee}` }));
+    await user.click(screen.getByRole("button", { name: `INSERT for ${grantee}` }));
+    await user.click(screen.getByRole("button", { name: "Data" }));
+    await user.click(tab("Welcome"));
+    await user.click(tab("public.users"));
+    await user.click(screen.getByRole("button", { name: "Privileges" }));
+    await user.click(screen.getByRole("button", { name: "Apply (2 changes)" }));
+    await screen.findByText("1 succeeded, 1 failed");
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    await user.click(screen.getByRole("button", { name: "Apply (1 change)" }));
+    expect(fakeCommands.manageTablePrivileges.mock.lastCall?.[3]).toEqual([
+      { op: "grant", grantee, privilege: "INSERT" },
+    ]);
+  });
+});

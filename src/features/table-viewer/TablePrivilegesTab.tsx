@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus, CheckSquare, Square, User } from "lucide-react";
 import { useToast } from "../../components/Toast";
@@ -6,17 +6,19 @@ import { rolesApi } from "../roles/api";
 import type { TablePrivilegeOp } from "../roles/types";
 import { cn } from "../../lib/utils";
 import { ApplyResultSummary } from "../roles/ApplyResultSummary";
-import { TABLE_PRIVILEGES } from "../roles/privileges";
+import { remainingChanges, TABLE_PRIVILEGES } from "../roles/privileges";
 
 function tablePrivOpKey(grantee: string, priv: string) {
   return `${grantee}:${priv}`;
 }
 
 export function TablePrivilegesTab({
+  onDirty,
   sessionId,
   schema,
   table,
 }: {
+  onDirty: (dirty: boolean) => void;
   sessionId: string;
   schema: string;
   table: string;
@@ -90,6 +92,7 @@ export function TablePrivilegesTab({
   }
 
   const isDirty = pendingOps.size > 0;
+  useEffect(() => onDirty(isDirty), [isDirty, onDirty]);
 
   async function handleApply() {
     const ops = Array.from(pendingOps.values());
@@ -97,20 +100,9 @@ export function TablePrivilegesTab({
     setApplying(true);
     try {
       const results = await rolesApi.manageTablePrivileges(sessionId, schema, table, ops);
-      setApplyResults(results.map((r) => ({ sql: r.sql, error: r.error })));
-      const failedSqls = new Set(results.filter((r) => r.error).map((r) => r.sql));
-      setPendingOps((prev) => {
-        const next = new Map<string, TablePrivilegeOp>();
-        for (const [k, op] of prev) {
-          const buildSql = (o: TablePrivilegeOp) =>
-            o.op === "grant"
-              ? `GRANT ${o.privilege} ON "${schema}"."${table}" TO "${o.grantee}"`
-              : `REVOKE ${o.privilege} ON "${schema}"."${table}" FROM "${o.grantee}"`;
-          if (failedSqls.has(buildSql(op))) next.set(k, op);
-        }
-        return next;
-      });
-      void queryClient.invalidateQueries({ queryKey: ["table-privileges", sessionId, schema, table] });
+      setApplyResults(results);
+      setPendingOps(new Map(remainingChanges([...pendingOps], results)));
+      await queryClient.invalidateQueries({ queryKey: ["table-privileges", sessionId, schema, table] });
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
     } finally {
@@ -141,7 +133,7 @@ export function TablePrivilegesTab({
   }
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div inert={applying} className="flex flex-col h-full overflow-hidden">
       <div className="flex-1 overflow-auto p-4">
         {/* Add grantee button */}
         <div className="flex items-center justify-between mb-3">
@@ -225,6 +217,8 @@ export function TablePrivilegesTab({
                       <td key={priv} className="text-center py-1.5 px-1">
                         <button
                           type="button"
+                          aria-label={`${priv} for ${grantee}`}
+                          aria-pressed={checked}
                           onClick={() => togglePrivilege(grantee, priv)}
                           className={cn(
                             "transition-colors",

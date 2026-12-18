@@ -5,6 +5,7 @@ import {
   useRef,
   useCallback,
   lazy,
+  Activity,
   Suspense,
 } from "react";
 import { createPortal } from "react-dom";
@@ -117,6 +118,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   const connectionId = ctx?.connectionId ?? null;
   const liveSessionId = connectionId ? activeSessions[connectionId] : undefined;
 
+  const [privilegesDirty, setPrivilegesDirty] = useState(false);
   const [viewMode, setViewMode] = useState<"data" | "privileges">("data");
 
   // ── Inline editing state ───────────────────────────────────────────────────
@@ -146,8 +148,8 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
 
   // Keep tab dirty flag in sync
   useEffect(() => {
-    setTabDirty(tab.id, hasPendingEdits);
-  }, [hasPendingEdits, tab.id, setTabDirty]);
+    setTabDirty(tab.id, hasPendingEdits || privilegesDirty);
+  }, [hasPendingEdits, privilegesDirty, tab.id, setTabDirty]);
 
   // Guard helper — returns true if safe to proceed, false if user cancelled
   const guardNavigation = useCallback(async (): Promise<boolean> => {
@@ -1026,7 +1028,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   const handleSaveRef = useRef(handleSave);
   handleSaveRef.current = handleSave;
   const hasPendingEditsRef = useRef(hasPendingEdits);
-  hasPendingEditsRef.current = hasPendingEdits;
+  hasPendingEditsRef.current = viewMode === "data" && hasPendingEdits;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -1504,12 +1506,15 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       )}
 
       {/* Privileges view */}
-      {viewMode === "privileges" && (
-        <TablePrivilegesTab
-          sessionId={liveSessionId ?? ""}
-          schema={ctx.schema}
-          table={ctx.table}
-        />
+      {(viewMode === "privileges" || privilegesDirty) && (
+        <Activity mode={viewMode === "privileges" ? "visible" : "hidden"}>
+          <TablePrivilegesTab
+            onDirty={setPrivilegesDirty}
+            sessionId={liveSessionId}
+            schema={ctx.schema}
+            table={ctx.table}
+          />
+        </Activity>
       )}
 
       {/* Active filter chips */}

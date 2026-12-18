@@ -463,16 +463,23 @@ export function AppShell() {
                 <WelcomeView />
               </div>
             )}
-            {tabs.filter((tab) => tab.type === "query").map((tab) => (
-              <Activity key={tab.id} mode={tab.id === activeTabId ? "visible" : "hidden"}>
-                <QueryEditorTab tab={tab} />
-              </Activity>
-            ))}
-            {tabs.filter((tab) => tab.type === "table" && (tab.id === activeTabId || tab.isDirty)).map((tab) => (
-              <Activity key={tab.id} mode={tab.id === activeTabId ? "visible" : "hidden"}>
-                <TableViewerTab tab={tab} />
-              </Activity>
-            ))}
+            {tabs.map((tab) => {
+              const active = tab.id === activeTabId;
+              if (!active && !tab.isDirty && tab.type !== "query") return null;
+              const Panel = {
+                query: QueryEditorTab,
+                table: TableViewerTab,
+                role: RoleDetailPanel,
+                schema: SchemaDetailPanel,
+                settings: null,
+                welcome: null,
+              }[tab.type];
+              return Panel && (
+                <Activity key={tab.id} mode={active ? "visible" : "hidden"}>
+                  <Panel tab={tab} />
+                </Activity>
+              );
+            })}
             {activeTab?.type === "settings" && (
               <SettingsView
                 section={TITLE_TO_SECTION[activeTab.title] ?? "appearance"}
@@ -480,12 +487,6 @@ export function AppShell() {
                   updateTabTitle(activeTab.id, NAV_ITEMS.find((n) => n.id === s)!.label)
                 }
               />
-            )}
-            {activeTab?.type === "role" && (
-              <RoleDetailPanel key={activeTab.id} tab={activeTab} />
-            )}
-            {activeTab?.type === "schema" && (
-              <SchemaDetailPanel key={activeTab.id} tab={activeTab} />
             )}
           </main>
 

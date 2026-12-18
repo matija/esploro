@@ -1,4 +1,4 @@
-import { useReducer } from "react";
+import { useEffect, useReducer } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { CheckSquare, Square, Layers, User, Plus } from "lucide-react";
@@ -8,7 +8,7 @@ import { cn } from "../../lib/utils";
 import { rolesApi } from "../roles/api";
 import type { SchemaPrivilegeOp } from "../roles/types";
 import { ApplyResultSummary } from "../roles/ApplyResultSummary";
-import { SCHEMA_PRIVILEGES } from "../roles/privileges";
+import { remainingChanges, SCHEMA_PRIVILEGES } from "../roles/privileges";
 
 function schemaPrivOpKey(grantee: string, privilege: string): string {
   return `${grantee}:${privilege}`;
@@ -31,7 +31,7 @@ type PrivsAction =
   | { type: "TOGGLE_PICKER" }
   | { type: "SET_SEARCH"; value: string }
   | { type: "APPLY_START" }
-  | { type: "APPLY_DONE"; results: { sql: string; error: string | null }[]; schemaName: string }
+  | { type: "APPLY_DONE"; results: { sql: string; error: string | null }[] }
   | { type: "APPLY_END" }
   | { type: "DISCARD" }
   | { type: "CLOSE_RESULTS" };
@@ -65,20 +65,12 @@ function privsReducer(state: PrivsState, action: PrivsAction): PrivsState {
     case "APPLY_START":
       return { ...state, applying: true };
     case "APPLY_DONE": {
-      const failedSqls = new Set(action.results.filter((r) => r.error).map((r) => r.sql));
-      const remaining = new Map<string, SchemaPrivilegeOp>();
-      for (const [k, op] of state.pendingOps) {
-        const sql =
-          op.op === "grant"
-            ? `GRANT ${op.privilege} ON SCHEMA "${action.schemaName}" TO "${op.grantee}"`
-            : `REVOKE ${op.privilege} ON SCHEMA "${action.schemaName}" FROM "${op.grantee}"`;
-        if (failedSqls.has(sql)) remaining.set(k, op);
-      }
+      const remaining = new Map(remainingChanges([...state.pendingOps], action.results));
       return {
         ...state,
         applyResults: action.results,
         pendingOps: remaining,
-        addedGrantees: failedSqls.size === 0 ? [] : state.addedGrantees,
+        addedGrantees: remaining.size === 0 ? [] : state.addedGrantees,
       };
     }
     case "APPLY_END":
@@ -91,9 +83,11 @@ function privsReducer(state: PrivsState, action: PrivsAction): PrivsState {
 }
 
 function SchemaPrivilegesTab({
+  tabId,
   schemaName,
   sessionId,
 }: {
+  tabId: string;
   schemaName: string;
   sessionId: string;
 }) {
@@ -147,15 +141,16 @@ function SchemaPrivilegesTab({
     dispatch({ type: "APPLY_START" });
     try {
       const results = await rolesApi.manageSchemaPrivileges(sessionId, schemaName, ops);
-      const resultItems = results.map((r) => ({ sql: r.sql, error: r.error }));
-      dispatch({ type: "APPLY_DONE", results: resultItems, schemaName });
-      void refetchInfo();
+      dispatch({ type: "APPLY_DONE", results });
+      await refetchInfo();
     } catch (e) {
       toast(e instanceof Error ? e.message : String(e), "error");
     } finally {
       dispatch({ type: "APPLY_END" });
     }
   }
+
+  useEffect(() => useAppStore.getState().setTabDirty(tabId, pendingOps.size > 0), [tabId, pendingOps.size]);
 
   if (infoLoading) {
     return <div className="p-5 text-[13px] text-tertiary">Loading privileges…</div>;
@@ -178,7 +173,7 @@ function SchemaPrivilegesTab({
   const isDirty = pendingOps.size > 0;
 
   return (
-    <div className="flex flex-col h-full overflow-hidden">
+    <div inert={applying} className="flex flex-col h-full overflow-hidden">
       <div className="flex-1 overflow-y-auto p-4">
         <div className="flex items-center justify-between mb-3">
           <span className="text-[11px] uppercase tracking-wide text-tertiary font-medium">Grantees</span>
@@ -246,6 +241,8 @@ function SchemaPrivilegesTab({
                       <td key={priv} className="text-center py-1.5 px-2">
                         <button
                           type="button"
+                          aria-label={`${priv} for ${grantee}`}
+                          aria-pressed={checked}
                           onClick={() => togglePrivilege(grantee, priv)}
                           className={cn(
                             "transition-colors",
@@ -338,7 +335,7 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
 
       {/* Privileges content */}
       <div className="flex-1 overflow-hidden">
-        <SchemaPrivilegesTab schemaName={schemaName} sessionId={sessionId} />
+        <SchemaPrivilegesTab tabId={tab.id} schemaName={schemaName} sessionId={sessionId} />
       </div>
     </div>
   );
