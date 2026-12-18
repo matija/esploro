@@ -546,6 +546,21 @@ describe("row deletion", () => {
 // ─── Duplicate row ───────────────────────────────────────────────────────────
 
 describe("duplicate row", () => {
+  it("retains only the failed draft after a partially successful insert and refresh", async () => {
+    insertRows.mockResolvedValueOnce([{ sql: "INSERT", error: null }, { sql: "INSERT", error: "conflict" }]);
+    const user = await renderTableViewer();
+    await duplicateRowViaMenu(user, 0);
+    await duplicateRowViaMenu(user, 2);
+    await user.click(screen.getByRole("button", { name: /Save/ }));
+    await screen.findByText("Insert failed: conflict");
+    await waitFor(() => expect(screen.getByRole("button", { name: /Save/ })).toHaveProperty("disabled", false));
+    expect(screen.getAllByLabelText("New unsaved row")).toHaveLength(1);
+    expect(cell(2, 2).textContent).toBe("user2@example.com");
+    await user.click(screen.getByRole("button", { name: /Save/ }));
+    await waitFor(() => expect(insertRows).toHaveBeenCalledTimes(2));
+    expect(insertRows.mock.lastCall?.[1].rows).toHaveLength(1);
+  });
+
   it("creates a visually distinct row right after the source, with the PK cell empty", async () => {
     const user = await renderTableViewer();
 

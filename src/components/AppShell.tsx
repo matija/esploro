@@ -50,8 +50,8 @@ function StatusBar() {
   const activeTab = tabs.find((t) => t.id === activeTabId);
 
   const tabConnectionId =
+    activeTab?.type === "query" ? activeTab.queryContext?.connectionId :
     activeTab?.tableContext?.connectionId ??
-    activeTab?.queryContext?.connectionId ??
     activeTab?.roleContext?.connectionId ??
     activeTab?.schemaContext?.connectionId;
   const sessionId = tabConnectionId
@@ -468,9 +468,11 @@ export function AppShell() {
                 <QueryEditorTab tab={tab} />
               </Activity>
             ))}
-            {activeTab?.type === "table" && (
-              <TableViewerTab key={activeTab.id} tab={activeTab} />
-            )}
+            {tabs.filter((tab) => tab.type === "table" && (tab.id === activeTabId || tab.isDirty)).map((tab) => (
+              <Activity key={tab.id} mode={tab.id === activeTabId ? "visible" : "hidden"}>
+                <TableViewerTab tab={tab} />
+              </Activity>
+            ))}
             {activeTab?.type === "settings" && (
               <SettingsView
                 section={TITLE_TO_SECTION[activeTab.title] ?? "appearance"}

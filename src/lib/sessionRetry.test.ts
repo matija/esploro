@@ -1,11 +1,10 @@
 import { deferred } from "../test/deferred";
-// `withSessionRetry` keeps module-level dedup state (in-flight reconnects and
-// the "already toasted" set), so every test re-imports the module — and the
-// store alongside it — to start from a clean slate.
+const disconnect = vi.fn<(id: string) => Promise<void>>();
 const connect = vi.fn<(id: string) => Promise<string>>();
 
 vi.mock("../features/connections/api", () => ({
   connectionsApi: {
+    disconnect: (id: string) => disconnect(id),
     connect: (id: string) => connect(id),
   },
 }));
@@ -15,6 +14,8 @@ type Toast = (
   variant: "success" | "error" | "info" | "warning",
 ) => void;
 
+let openSession: typeof import("./sessionRetry").openSession;
+let closeSession: typeof import("./sessionRetry").closeSession;
 let withSessionRetry: typeof import("./sessionRetry").withSessionRetry;
 let useAppStore: typeof import("../store").useAppStore;
 // `isSessionNotFound` is an `instanceof` check against a class private to
@@ -25,7 +26,8 @@ let normalizeError: typeof import("./ipc").normalizeError;
 beforeEach(async () => {
   vi.resetModules();
   connect.mockReset();
-  ({ withSessionRetry } = await import("./sessionRetry"));
+  disconnect.mockReset().mockResolvedValue();
+  ({ openSession, closeSession, withSessionRetry } = await import("./sessionRetry"));
   ({ useAppStore } = await import("../store"));
   normalizeError = (await import("./ipc")).normalizeError;
 });
@@ -38,11 +40,6 @@ function sessionNotFound(message = "session gone") {
   return normalizeError({ kind: "SessionNotFound", message, code: null, position: null });
 }
 
-/** Silence the deliberate `console.warn` the reconnect path emits. */
-function muteReconnectWarning() {
-  return vi.spyOn(console, "warn").mockImplementation(() => {});
-}
-
 describe("withSessionRetry", () => {
   it("passes the cached session id straight through when one exists", async () => {
     useAppStore.getState().connectSession("conn-1", "sess-1");
@@ -53,22 +50,67 @@ describe("withSessionRetry", () => {
     expect(connect).not.toHaveBeenCalled();
   });
 
-  it("connects first when no session is cached, and records the new session", async () => {
+  it("opens one session for concurrent explicit requests", async () => {
     connect.mockResolvedValue("sess-new");
-    const fn = vi.fn().mockResolvedValue("rows");
-
-    await expect(withSessionRetry("conn-1", fn)).resolves.toBe("rows");
+    await expect(Promise.all([openSession("conn-1"), openSession("conn-1")])).resolves.toEqual(["sess-new", "sess-new"]);
     expect(connect).toHaveBeenCalledExactlyOnceWith("conn-1");
-    expect(fn).toHaveBeenCalledExactlyOnceWith("sess-new");
     expect(useAppStore.getState().activeSessions["conn-1"]).toBe("sess-new");
   });
 
   it("propagates a failure to establish the first session", async () => {
     connect.mockRejectedValue(new Error("host unreachable"));
-    const fn = vi.fn();
+    await expect(openSession("conn-1")).rejects.toThrow("host unreachable");
+    expect(useAppStore.getState().activeSessions).toEqual({});
+  });
 
-    await expect(withSessionRetry("conn-1", fn)).rejects.toThrow("host unreachable");
+  it("never opens a disconnected profile on behalf of an operation", async () => {
+    const fn = vi.fn();
+    await expect(withSessionRetry("conn-1", fn)).rejects.toThrow("No active session");
     expect(fn).not.toHaveBeenCalled();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("does not replay a late failure on a manually replaced session", async () => {
+    const work = deferred<void>();
+    const fn = vi.fn(() => work.promise);
+    useAppStore.getState().connectSession("conn-1", "first");
+    const result = withSessionRetry("conn-1", fn);
+    useAppStore.getState().connectSession("conn-1", "second");
+    work.reject(sessionNotFound());
+    await expect(result).rejects.toThrow("session gone");
+    expect(fn).toHaveBeenCalledExactlyOnceWith("first");
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("retires a late recovery before completing a disconnect", async () => {
+    const gate = deferred<string>();
+    connect.mockReturnValue(gate.promise);
+    useAppStore.getState().connectSession("conn-1", "old");
+    const fn = vi.fn().mockRejectedValue(sessionNotFound());
+    const toast = vi.fn<Toast>();
+    const result = withSessionRetry("conn-1", fn, toast);
+    await Promise.resolve();
+    const closing = closeSession("conn-1");
+    gate.resolve("new");
+    await expect(result).rejects.toThrow("Session changed");
+    await closing;
+    expect(disconnect).toHaveBeenCalledWith("new");
+    expect(fn).toHaveBeenCalledOnce();
+    expect(toast).not.toHaveBeenCalled();
+    expect(useAppStore.getState().activeSessions).toEqual({});
+  });
+
+  it("blocks work during a profile edit and keeps the session if it fails", async () => {
+    useAppStore.getState().connectSession("conn-1", "old");
+    const change = deferred<void>();
+    const closing = closeSession("conn-1", () => change.promise);
+    await expect(withSessionRetry("conn-1", vi.fn())).rejects.toThrow("No active session");
+    change.reject(new Error("failed"));
+    await expect(closing).rejects.toThrow("failed");
+    expect(useAppStore.getState().activeSessions["conn-1"]).toBe("old");
+    await closeSession("conn-1", async () => {});
+    expect(useAppStore.getState().activeSessions).toEqual({});
+    expect(disconnect).not.toHaveBeenCalled();
   });
 
   it("rethrows errors that are not SessionNotFound without reconnecting", async () => {
@@ -84,7 +126,6 @@ describe("withSessionRetry", () => {
   });
 
   it("reconnects and retries once when the session is gone", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale");
     connect.mockResolvedValue("fresh");
     const fn = vi
@@ -98,18 +139,17 @@ describe("withSessionRetry", () => {
   });
 
   it("does not retry a second time if the retry also reports a dead session", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale");
     connect.mockResolvedValue("fresh");
     const fn = vi.fn().mockRejectedValue(sessionNotFound("still gone"));
 
     await expect(withSessionRetry("conn-1", fn)).rejects.toThrow("still gone");
     expect(fn).toHaveBeenCalledTimes(2);
+    expect(useAppStore.getState().activeSessions["conn-1"]).toBeUndefined();
     expect(connect).toHaveBeenCalledTimes(1);
   });
 
   it("toasts the connection's display name after a successful reconnect", async () => {
-    muteReconnectWarning();
     useAppStore.getState().setProfiles([
       { id: "conn-1", displayName: "Prod DB" },
     ] as never);
@@ -123,7 +163,6 @@ describe("withSessionRetry", () => {
   });
 
   it("falls back to the connection id when no profile matches", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-unknown", "stale");
     connect.mockResolvedValue("fresh");
     const toast = vi.fn<Toast>();
@@ -141,7 +180,6 @@ describe("withSessionRetry", () => {
   });
 
   it("wraps a failed reconnect in a user-facing error and toasts it", async () => {
-    muteReconnectWarning();
     useAppStore.getState().setProfiles([
       { id: "conn-1", displayName: "Prod DB" },
     ] as never);
@@ -157,11 +195,10 @@ describe("withSessionRetry", () => {
       "Could not reconnect to Prod DB: connection refused",
       "error",
     );
-    expect(useAppStore.getState().activeSessions["conn-1"]).toBe("stale");
+    expect(useAppStore.getState().activeSessions["conn-1"]).toBeUndefined();
   });
 
   it("works without a toast callback", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale");
     connect.mockResolvedValue("fresh");
 
@@ -176,7 +213,6 @@ describe("withSessionRetry", () => {
   });
 
   it("shares one reconnect across concurrent callers", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale");
     const gate = deferred<string>();
     connect.mockReturnValue(gate.promise);
@@ -200,7 +236,6 @@ describe("withSessionRetry", () => {
   });
 
   it("toasts only once when concurrent callers share a reconnect", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale");
     const gate = deferred<string>();
     connect.mockReturnValue(gate.promise);
@@ -224,7 +259,6 @@ describe("withSessionRetry", () => {
   });
 
   it("toasts again for a later, separate reconnect", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale");
     const toast = vi.fn<Toast>();
 
@@ -247,7 +281,6 @@ describe("withSessionRetry", () => {
   });
 
   it("keeps reconnects for different connections independent", async () => {
-    muteReconnectWarning();
     useAppStore.getState().connectSession("conn-1", "stale-1");
     useAppStore.getState().connectSession("conn-2", "stale-2");
     connect.mockImplementation((id) => Promise.resolve(`fresh-${id}`));

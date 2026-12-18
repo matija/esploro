@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import * as Dialog from '@radix-ui/react-dialog';
 import { X, Zap } from 'lucide-react';
+import { closeSession } from '../../lib/sessionRetry';
 import { cn } from '../../lib/utils';
 import { connectionsApi, parseConnectionUrl } from './api';
 import { DEFAULT_COLORS } from './types';
@@ -205,7 +206,7 @@ export function ConnectionForm({ open, onClose, profile, initialUrl, onSaved }: 
     setSaving(true);
     try {
       if (isEdit) {
-        await connectionsApi.update(profile.id, buildInput(), password || undefined);
+        await closeSession(profile.id, () => connectionsApi.update(profile.id, buildInput(), password || undefined));
       } else {
         await connectionsApi.create(buildInput(), password);
       }

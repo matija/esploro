@@ -8,7 +8,7 @@ import {
   Suspense,
 } from "react";
 import { createPortal } from "react-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useTablePage } from "./useTablePage";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Loader2, Filter, Database, Table2, AlertCircle, RotateCw, ClipboardCopy, ClipboardCheck, Save, X, FileCode2, Play, Trash2 } from "lucide-react";
 import { useShallow } from "zustand/react/shallow";
@@ -82,7 +82,6 @@ type DisplayRow = { kind: "data"; rowIdx: number } | { kind: "draft"; draftId: s
 // ─── TableViewerTab ───────────────────────────────────────────────────────────
 
 export function TableViewerTab({ tab }: { tab: Tab }) {
-  const tabSessionId = tab.sessionId;
   const ctx = tab.tableContext;
   const {
     setTabLoading,
@@ -117,7 +116,6 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   const isView = ctx?.isView ?? false;
   const connectionId = ctx?.connectionId ?? null;
   const liveSessionId = connectionId ? activeSessions[connectionId] : undefined;
-  const querySessionKey = connectionId ?? tabSessionId ?? "no-connection";
 
   const [viewMode, setViewMode] = useState<"data" | "privileges">("data");
 
@@ -153,6 +151,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
 
   // Guard helper — returns true if safe to proceed, false if user cancelled
   const guardNavigation = useCallback(async (): Promise<boolean> => {
+    if (isSaving) return false;
     if (!hasPendingEdits) return true;
     return confirm({
       title: "Discard unsaved changes?",
@@ -161,7 +160,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       cancelLabel: "Cancel",
       destructive: true,
     });
-  }, [hasPendingEdits, confirm]);
+  }, [isSaving, hasPendingEdits, confirm]);
 
   const discardEdits = useCallback(() => {
     setPendingEdits(new Map());
@@ -203,14 +202,9 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     [pendingEdits],
   );
 
-  const connectionLabel = useMemo(() => {
-    if (!connectionId) return null;
-    return profiles.find((p) => p.id === connectionId)?.displayName ?? null;
-  }, [connectionId, profiles]);
-
-  const driver = useMemo(() => {
-    return profiles.find((p) => p.id === ctx?.connectionId)?.driver ?? "postgres";
-  }, [profiles, ctx?.connectionId]);
+  const profile = profiles.find((p) => p.id === connectionId);
+  const connectionLabel = profile?.displayName;
+  const driver = profile?.driver ?? "postgres";
 
   const [page, setPage] = useState(0);
   const [sortColumn, setSortColumn] = useState<string | null>(null);
@@ -315,68 +309,20 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     }, [] as ColumnFilter[]);
   }, [activeFilters]);
 
-  const enabled = !!ctx && !!connectionId;
-
-  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt } = useQuery({
-    queryKey: [
-      "table-viewer",
-      querySessionKey,
-      ctx?.database,
-      ctx?.schema,
-      ctx?.table,
-      apiFilters,
-      appliedRawWhere,
-      sortColumn,
-      sortDirection,
+  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt, countData, profileChanged } = useTablePage(
+    connectionId, liveSessionId, profile?.updatedAt, {
+      database: ctx?.database ?? "",
+      schema: ctx?.schema ?? "",
+      table: ctx?.table ?? "",
+      filters: apiFilters,
+      rawWhere: appliedRawWhere || null,
+      sortColumn: sortColumn ?? null,
+      sortDirection: sortColumn ? sortDirection : null,
       page,
-    ],
-    queryFn: ({ signal }) =>
-      withSessionRetry(ctx!.connectionId, (sid) =>
-        tableApi.queryTableData(sid, {
-          database: ctx!.database,
-          schema: ctx!.schema,
-          table: ctx!.table,
-          filters: apiFilters,
-          rawWhere: appliedRawWhere || null,
-          sortColumn: sortColumn ?? null,
-          sortDirection: sortColumn ? sortDirection : null,
-          page,
-          pageSize: gridPageSize,
-        }, signal),
-        toast,
-      ),
-    enabled,
-    placeholderData: (prev) => prev,
-  });
-
-  const countRequest = useMemo(() => ({
-    database: ctx?.database ?? "",
-    schema: ctx?.schema ?? "",
-    table: ctx?.table ?? "",
-    filters: apiFilters,
-    rawWhere: appliedRawWhere || null,
-    sortColumn: null,
-    sortDirection: null,
-    page: 0,
-    pageSize: gridPageSize,
-  }), [ctx?.database, ctx?.schema, ctx?.table, apiFilters, appliedRawWhere, gridPageSize]);
-
-  const { data: countData } = useQuery({
-    queryKey: [
-      "table-viewer-count",
-      querySessionKey,
-      ctx?.database,
-      ctx?.schema,
-      ctx?.table,
-      apiFilters,
-      appliedRawWhere,
-    ],
-    queryFn: ({ signal }) =>
-      withSessionRetry(ctx!.connectionId, (sid) => tableApi.queryTableCount(sid, countRequest, signal), toast),
-    enabled: enabled && showTotalCount,
-    staleTime: 60_000,
-    placeholderData: (prev) => prev,
-  });
+      pageSize: gridPageSize,
+    }, showTotalCount, hasPendingEdits || !!editingCell || !!jsonEditorCell,
+  );
+  const canWrite = !!liveSessionId && !profileChanged && !isSaving;
 
   // Surface a "still running" note once a data query outlives the threshold.
   // The timer restarts on every fetch, so a fast page never shows it.
@@ -762,7 +708,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   }, [draftRows, columns]);
 
   const handleSave = useCallback(async () => {
-    if (!data || !ctx || (pendingEdits.size === 0 && draftRows.size === 0)) return;
+    if (!canWrite || !data || !ctx || (pendingEdits.size === 0 && draftRows.size === 0)) return;
     setIsSaving(true);
     try {
       const changes = buildRowChanges();
@@ -826,13 +772,13 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     } finally {
       setIsSaving(false);
     }
-  }, [data, ctx, pendingEdits, draftRows, buildRowChanges, buildInsertRows, totalPendingChanges, toast, refetch]);
+  }, [canWrite, data, ctx, pendingEdits, draftRows, buildRowChanges, buildInsertRows, totalPendingChanges, toast, refetch]);
 
   // ── Open as SQL handler ────────────────────────────────────────────────────
   // Pending edits are kept; user can run the SQL from the new tab, then click
   // Discard once it succeeds. Errors leave pending state untouched.
   const handleOpenAsSql = useCallback(async () => {
-    if (!data || !ctx || (pendingEdits.size === 0 && draftRows.size === 0)) return;
+    if (!canWrite || !data || !ctx || (pendingEdits.size === 0 && draftRows.size === 0)) return;
     try {
       const changes = buildRowChanges();
       const inserts = buildInsertRows();
@@ -865,14 +811,14 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       addTab({
         type: "query",
         title: `Edit ${ctx.schema}.${ctx.table}`,
-        sessionId: useAppStore.getState().activeSessions[ctx.connectionId] ?? tabSessionId,
+        sessionId: useAppStore.getState().activeSessions[ctx.connectionId],
         queryContext: { sql: sqlParts.join("\n\n"), connectionId: ctx.connectionId },
         isDirty: true,
       });
     } catch (e) {
       toast(`Open as SQL failed: ${e instanceof Error ? e.message : String(e)}`, "error");
     }
-  }, [data, ctx, pendingEdits, draftRows, buildRowChanges, buildInsertRows, tabSessionId, toast, addTab]);
+  }, [canWrite, data, ctx, pendingEdits, draftRows, buildRowChanges, buildInsertRows, toast, addTab]);
 
   // ── Delete row handler ──────────────────────────────────────────────────────
   const [deleteResults, setDeleteResults] = useState<
@@ -1026,11 +972,6 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const selectionAnchorRef = useRef<number | null>(null);
   useEffect(() => setSelectedRows(new Set()), [dataUpdatedAt]);
-  // Draft rows are anchored to a source row index, which becomes stale once
-  // the underlying page is refetched — drop them rather than let them drift
-  // to the wrong row.
-  useEffect(() => setDraftRows(new Map()), [dataUpdatedAt]);
-
   // fromGutter: plain click selects only that row (spreadsheet semantics);
   // cell-based gestures (shift/cmd-click on cells) keep toggle behavior.
   const handleRowSelectClick = useCallback(
@@ -1420,12 +1361,25 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     );
   }
 
-  const connectionStatus = liveSessionId && !(error instanceof Error && error.message.includes("Could not reconnect")) ? "Connected" : "Disconnected";
+  if (!liveSessionId || profileChanged) {
+    return (
+      <div className="flex flex-col items-center justify-center h-full gap-3 text-sm text-secondary">
+        <p role="status">{profileChanged
+          ? "The connection profile changed. Discard these edits before loading new rows."
+          : connectionLabel ? `Connect to ${connectionLabel} to view this table.` : "Connection unavailable."}</p>
+        {hasPendingEdits && (
+          <button type="button" className="text-accent" disabled={isSaving} onClick={async () => {
+            if (await guardNavigation()) discardEdits();
+          }}>Discard edits</button>
+        )}
+      </div>
+    );
+  }
 
   // ── Render ─────────────────────────────────────────────────────────────────
 
   return (
-    <div className="flex flex-col h-full overflow-hidden text-label">
+    <div inert={isSaving} className="flex flex-col h-full overflow-hidden text-label">
       {/* Toolbar */}
       <div className="flex items-center gap-3 px-3 h-10 border-b border-separator shrink-0">
         {/* Object icon + schema-qualified name */}
@@ -1468,18 +1422,15 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
         {connectionLabel && (
           <div
             className="flex min-w-0 max-w-[180px] items-center gap-1.5 text-xs text-secondary"
-            aria-label={`${connectionLabel}: ${connectionStatus}`}
-            title={`${connectionLabel} / ${ctx.database} · ${connectionStatus}`}
+            aria-label={`${connectionLabel}: Connected`}
+            title={`${connectionLabel} / ${ctx.database} · Connected`}
           >
             <span
               className="rounded-full shrink-0"
               style={{
                 width: 6,
                 height: 6,
-                backgroundColor:
-                  error instanceof Error && error.message.includes("Could not reconnect")
-                    ? 'var(--ds-warning)'
-                    : liveSessionId ? 'var(--ds-success)' : 'var(--border-default)',
+                backgroundColor: 'var(--ds-success)',
               }}
             />
             <span className="truncate">{connectionLabel}</span>
@@ -1505,7 +1456,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
               <Suspense fallback={<span className="text-secondary text-xs">…</span>}>
               <MiniSqlEditor
                 ref={rawWhereEditorRef}
-                value={rawWhereInput}
+                value={tab.tableState?.rawWhereInput ?? rawWhereInput}
                 onChange={handleRawWhereInputChange}
                 onApply={applyRawWhere}
                 onClear={async () => {
@@ -1698,7 +1649,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
               )}
             >
               <RotateCw size={12} />
-              {error instanceof Error && error.message.includes("Could not reconnect") ? "Reconnect" : "Retry"}
+              Retry
             </button>
           </div>
         )}

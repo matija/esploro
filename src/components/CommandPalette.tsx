@@ -7,7 +7,8 @@ import {
 import { useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../store";
-import { connectionsApi } from "../features/connections/api";
+import { useToast } from "./Toast";
+import { openSession } from "../lib/sessionRetry";
 import { cn } from "../lib/utils";
 import { fuzzyScore } from "../lib/fuzzy";
 import type { SchemaObjects } from "../features/schema/types";
@@ -51,7 +52,6 @@ export function CommandPalette() {
     setCommandPaletteOpen,
     profiles,
     activeSessions,
-    connectSession,
     setPendingNewConnection,
     addTab,
     addRecentObject,
@@ -62,13 +62,13 @@ export function CommandPalette() {
       setCommandPaletteOpen: state.setCommandPaletteOpen,
       profiles: state.profiles,
       activeSessions: state.activeSessions,
-      connectSession: state.connectSession,
       setPendingNewConnection: state.setPendingNewConnection,
       addTab: state.addTab,
       addRecentObject: state.addRecentObject,
       setTheme: state.setTheme,
     })),
   );
+  const { toast } = useToast();
   const [query, setQuery] = useState("");
   const [selectedIdx, setSelectedIdx] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -232,13 +232,12 @@ export function CommandPalette() {
     subtitle: `${p.username}@${p.host ?? "localhost"}:${p.port}/${p.database}`,
     action: async () => {
       try {
-        const sessionId = await connectionsApi.connect(p.id);
-        connectSession(p.id, sessionId);
+        await openSession(p.id);
       } catch (e) {
-        console.error("Connect failed", e);
+        toast(`Connect failed: ${e instanceof Error ? e.message : String(e)}`, "error");
       }
     },
-  })), [connectSession, profiles]);
+  })), [profiles, toast]);
 
   const coreCommands: CommandResult[] = useMemo(() => [
     {

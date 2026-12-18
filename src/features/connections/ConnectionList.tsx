@@ -2,6 +2,8 @@ import { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { Plug, PlugZap, Pencil, Trash2, Copy, ChevronRight, Folder, Plus, Loader2, ClipboardPaste } from 'lucide-react';
 import { cn } from '../../lib/utils';
+import { useToast } from '../../components/Toast';
+import { closeSession, openSession, useSessionTransitions } from '../../lib/sessionRetry';
 import { connectionsApi } from './api';
 import type { ConnectionProfile, ConnectionInput } from './types';
 import { useAppStore } from '../../store';
@@ -273,10 +275,11 @@ function ConnectionRow({
 // ─── Main component ───────────────────────────────────────────────────────────
 
 export function ConnectionList({ profiles, onEdit, onRefresh, onNewConnection, onPasteConnectionUrl, renderExpansion }: Props) {
-  const { activeSessions, connectSession, disconnectSession } = useAppStore();
+  const activeSessions = useAppStore((s) => s.activeSessions);
+  const { toast } = useToast();
   const confirm = useConfirm();
 
-  const [connecting, setConnecting] = useState<Record<string, boolean>>({});
+  const transitions = useSessionTransitions();
   const [collapsedFolders, setCollapsedFolders] = useState<Set<string>>(new Set());
   const [focusedKey, setFocusedKey] = useState<string | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
@@ -326,25 +329,18 @@ export function ConnectionList({ profiles, onEdit, onRefresh, onNewConnection, o
   }, [focusedKey]);
 
   async function handleConnect(id: string) {
-    setConnecting((prev) => ({ ...prev, [id]: true }));
     try {
-      const sessionId = await connectionsApi.connect(id);
-      connectSession(id, sessionId);
-    } catch (e) {
-      console.error('Connect failed', e);
-    } finally {
-      setConnecting((prev) => ({ ...prev, [id]: false }));
+      await openSession(id);
+    } catch (error) {
+      toast(`Connect failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   }
 
   async function handleDisconnect(id: string) {
-    const sessionId = activeSessions[id];
-    if (!sessionId) return;
     try {
-      await connectionsApi.disconnect(sessionId);
-      disconnectSession(id);
-    } catch (e) {
-      console.error('Disconnect failed', e);
+      await closeSession(id);
+    } catch (error) {
+      toast(`Disconnect failed: ${error instanceof Error ? error.message : String(error)}`, "error");
     }
   }
 
@@ -382,8 +378,7 @@ export function ConnectionList({ profiles, onEdit, onRefresh, onNewConnection, o
     });
     if (!ok) return;
     try {
-      await connectionsApi.delete(id);
-      disconnectSession(id);
+      await closeSession(id, () => connectionsApi.delete(id));
       onRefresh();
     } catch (e) {
       console.error('Delete failed', e);
@@ -512,7 +507,7 @@ export function ConnectionList({ profiles, onEdit, onRefresh, onNewConnection, o
             <ConnectionRow
               profile={p}
               isActive={isActive}
-              isConnecting={!!connecting[p.id]}
+              isConnecting={!!transitions[p.id]}
               isFocused={focusedKey === `conn:${p.id}`}
               indented={false}
               onFocus={() => setFocusedKey(`conn:${p.id}`)}
@@ -559,7 +554,7 @@ export function ConnectionList({ profiles, onEdit, onRefresh, onNewConnection, o
                   <ConnectionRow
                     profile={p}
                     isActive={isActive}
-                    isConnecting={!!connecting[p.id]}
+                    isConnecting={!!transitions[p.id]}
                     isFocused={focusedKey === `conn:${p.id}`}
                     indented
                     onFocus={() => setFocusedKey(`conn:${p.id}`)}

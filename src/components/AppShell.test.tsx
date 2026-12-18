@@ -403,6 +403,32 @@ describe("the unsaved-edit guard", () => {
     return user;
   }
 
+  it("keeps a staged cell on its original row when switching tabs and changing page size", async () => {
+    fakeCommands.listConnections.mockResolvedValue([PROFILE]);
+    const user = await editACell();
+    await user.click(tab("Welcome"));
+    act(() => useAppStore.setState({ gridPageSize: 500 }));
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(fakeCommands.updateRows).not.toHaveBeenCalled();
+    await user.click(tab("public.users"));
+    expect(cell(0, 2).textContent).toBe("ada@example.com");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(fakeCommands.updateRows).toHaveBeenCalledOnce());
+    expect(fakeCommands.updateRows.mock.lastCall?.[1].changes[0].pkConditions).toEqual([{ column: "id", value: "1" }]);
+  });
+
+  it("does not apply pending edits to a changed profile", async () => {
+    fakeCommands.listConnections.mockResolvedValue([PROFILE]);
+    const user = await editACell();
+    act(() => useAppStore.getState().setProfiles([{ ...PROFILE, updatedAt: "changed" }]));
+    expect(await screen.findByText(/profile changed/)).toBeDefined();
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(fakeCommands.updateRows).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Discard edits" }));
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    await screen.findByRole("grid");
+  });
+
   it("marks the tab dirty in the tab bar", async () => {
     await editACell();
 

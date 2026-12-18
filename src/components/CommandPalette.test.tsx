@@ -3,6 +3,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useAppStore } from "../store";
 import type { ConnectionProfile, SavedQuery, SchemaObjects } from "../lib/bindings";
+import { ToastProvider } from "./Toast";
 import { CommandPalette } from "./CommandPalette";
 
 // The palette pulls connections, schema objects and saved queries from three
@@ -72,7 +73,7 @@ function renderPalette({ withCache = true }: { withCache?: boolean } = {}) {
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={queryClient}>
-      <CommandPalette />
+      <ToastProvider><CommandPalette /></ToastProvider>
     </QueryClientProvider>,
   );
   return user;
@@ -257,13 +258,11 @@ describe("action dispatch", () => {
     const user = renderPalette();
     useAppStore.setState({ activeSessions: {} });
     fakeCommands.connect.mockRejectedValue(new Error("refused"));
-    const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
 
     await user.click(result("Local Postgres"));
 
-    await waitFor(() => expect(consoleError).toHaveBeenCalled());
+    expect(await screen.findByText("Connect failed: refused")).toBeDefined();
     expect(useAppStore.getState().activeSessions).toEqual({});
-    consoleError.mockRestore();
   });
 
   it("switches the theme and persists it through the settings command", async () => {

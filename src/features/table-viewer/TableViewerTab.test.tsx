@@ -418,6 +418,31 @@ describe("raw WHERE", () => {
 });
 
 describe("query supersession", () => {
+  it("stays offline until its own profile has a live session", async () => {
+    useAppStore.setState({ activeSessions: { other: "other-session" } });
+    renderWithProviders(<TableViewerTab tab={TAB} />);
+    expect(await screen.findByText(/Connect to .* to view this table/)).toBeDefined();
+    expect(queryTableData).not.toHaveBeenCalled();
+    expect(queryTableCount).not.toHaveBeenCalled();
+    act(() => useAppStore.getState().connectSession("conn-1", "second"));
+    await screen.findByRole("grid");
+    expect(queryTableData.mock.lastCall?.[0]).toBe("second");
+    expect(queryTableCount.mock.lastCall?.[0]).toBe("second");
+    act(() => useAppStore.getState().disconnectSession("conn-1"));
+    expect(screen.queryByRole("grid")).toBeNull();
+    expect(queryTableData).toHaveBeenCalledOnce();
+  });
+
+  it("reloads for page size changes and never shows placeholder rows from another session", async () => {
+    await renderTableViewer();
+    act(() => useAppStore.setState({ gridPageSize: 500 }));
+    await waitFor(() => expect(lastDataRequest().pageSize).toBe(500));
+    queryTableData.mockImplementationOnce(() => new Promise(() => {}));
+    act(() => useAppStore.getState().connectSession("conn-1", "other-session"));
+    await waitFor(() => expect(queryTableData.mock.lastCall?.[0]).toBe("other-session"));
+    expect(screen.queryByText("user1@example.com")).toBeNull();
+  });
+
   it("aborts a slow superseded fetch and does not let it overwrite newer data", async () => {
     const user = await renderTableViewer();
 
