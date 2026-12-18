@@ -7,6 +7,7 @@ import { HEADER_HEIGHT } from "../data-grid/constants";
 export function ColumnHeaderCell({
   col,
   width,
+  marginLeft,
   sortDir,
   isFiltered,
   ariaColIndex,
@@ -17,6 +18,7 @@ export function ColumnHeaderCell({
 }: {
   col: ResultColumn;
   width: number;
+  marginLeft: number;
   sortDir: "asc" | "desc" | null;
   isFiltered: boolean;
   ariaColIndex?: number;
@@ -37,7 +39,7 @@ export function ColumnHeaderCell({
         "relative flex items-center gap-1 px-2 overflow-hidden select-none cursor-default hover:bg-hover group shrink-0 transition-colors",
         isFiltered && "bg-accent/5",
       )}
-      style={{ width, minWidth: width, height: HEADER_HEIGHT }}
+      style={{ width, marginLeft, height: HEADER_HEIGHT }}
       onClick={onClick}
       onKeyDown={(e) => {
         if (e.key === "Enter" || e.key === " ") {

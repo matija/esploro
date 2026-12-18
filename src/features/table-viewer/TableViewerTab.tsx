@@ -34,6 +34,7 @@ import {
   getIdentifierFirstColumnIndexes,
 } from "./types";
 import { cn } from "../../lib/utils";
+import { useVirtualColumns } from "../data-grid/useVirtualColumns";
 import { CellRenderer } from "../data-grid/CellRenderer";
 import type { MiniSqlEditorHandle } from "../query-editor/MiniSqlEditor";
 
@@ -1298,11 +1299,12 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     return Math.max(40, 14 + maxDigits * 8);
   }, [firstRowNumber, rows.length]);
 
-  const totalWidth = useMemo(
-    () =>
-      gutterWidth +
-      columns.reduce((sum, col) => sum + (colWidths[col.name] ?? COL_WIDTH), 0),
-    [columns, colWidths, gutterWidth],
+  const columnLayout = useMemo(
+    () => displayColumnIndexes.map((index) => ({
+      index,
+      width: colWidths[columns[index].name] ?? COL_WIDTH,
+    })),
+    [displayColumnIndexes, columns, colWidths],
   );
 
   // ── Keyboard grid navigation ───────────────────────────────────────────────
@@ -1312,6 +1314,16 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     displayColumnIndexes.forEach((ci, pos) => m.set(ci, pos));
     return m;
   }, [displayColumnIndexes]);
+
+  const activeColumn = editingCell?.col ?? draftEditingCell?.col ??
+    jsonEditorCell?.col ?? draftJsonEditorCell?.col ??
+    (openFilterCol === null ? undefined : columns.findIndex((col) => col.name === openFilterCol));
+  const { visibleColumns, totalWidth } = useVirtualColumns(
+    bodyRef,
+    columnLayout,
+    gutterWidth,
+    activeColumn === undefined ? undefined : displayPosByColIndex.get(activeColumn),
+  );
 
   const cellDomId = useCallback(
     (row: number, col: number) => `tv-cell-${tab.id}-${row}-${col}`,
@@ -1325,18 +1337,15 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       if (!body) return;
       const pos = displayPosByColIndex.get(col) ?? 0;
       let left = gutterWidth;
-      for (let i = 0; i < pos; i++) {
-        const c = columns[displayColumnIndexes[i]];
-        if (c) left += colWidths[c.name] ?? COL_WIDTH;
-      }
-      const width = colWidths[columns[col]?.name ?? ""] ?? COL_WIDTH;
+      for (let i = 0; i < pos; i++) left += columnLayout[i].width;
+      const width = columnLayout[pos].width;
       // The sticky gutter occludes the leftmost gutterWidth px of the viewport.
       const viewLeft = body.scrollLeft + gutterWidth;
       const viewRight = body.scrollLeft + body.clientWidth;
       if (left < viewLeft) body.scrollLeft = left - gutterWidth;
       else if (left + width > viewRight) body.scrollLeft = left + width - body.clientWidth;
     },
-    [rowVirtualizer, displayPosByColIndex, gutterWidth, columns, displayColumnIndexes, colWidths],
+    [rowVirtualizer, displayPosByColIndex, gutterWidth, columnLayout],
   );
 
   const handleGridKeyDown = useCallback(
@@ -1707,7 +1716,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
               <div
                 role="row"
                 aria-rowindex={1}
-                className="flex divide-x divide-separator"
+                className="flex shrink-0 divide-x divide-separator"
                 style={{ width: Math.max(totalWidth, 1), minWidth: "100%" }}
               >
                 {/* Gutter corner */}
@@ -1716,7 +1725,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                   className="sticky left-0 z-10 shrink-0 bg-sidebar border-r border-separator"
                   style={{ width: gutterWidth, minWidth: gutterWidth }}
                 />
-                {displayColumnIndexes.map((ci, pos) => {
+                {visibleColumns.map(({ index: ci, position: pos, width, marginLeft }) => {
                   const col = columns[ci];
                   if (!col) return null;
 
@@ -1725,7 +1734,8 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                       key={col.name}
                       ariaColIndex={pos + 2}
                       col={col}
-                      width={colWidths[col.name] ?? COL_WIDTH}
+                      width={width}
+                      marginLeft={marginLeft}
                       sortDir={
                         sortColumn === col.name
                           ? sortDirection === "Asc"
@@ -1834,7 +1844,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                               <X size={10} />
                             </button>
                           </div>
-                          {displayColumnIndexes.map((ci, pos) => {
+                          {visibleColumns.map(({ index: ci, position: pos, width, marginLeft }) => {
                             const col = columns[ci];
                             if (!col) return null;
 
@@ -1860,8 +1870,8 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                                   !editable && "cursor-not-allowed",
                                 )}
                                 style={{
-                                  width: colWidths[col.name] ?? COL_WIDTH,
-                                  minWidth: colWidths[col.name] ?? COL_WIDTH,
+                                  width,
+                                  marginLeft,
                                   height: rowHeight,
                                 }}
                                 onClick={() => {
@@ -1962,7 +1972,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                           )}
                           {firstRowNumber + rowIdx}
                         </div>
-                        {displayColumnIndexes.map((ci, pos) => {
+                        {visibleColumns.map(({ index: ci, position: pos, width, marginLeft }) => {
                           const col = columns[ci];
                           if (!col) return null;
 
@@ -1999,8 +2009,8 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                                 !editable && "cursor-not-allowed",
                               )}
                               style={{
-                                width: colWidths[col.name] ?? COL_WIDTH,
-                                minWidth: colWidths[col.name] ?? COL_WIDTH,
+                                width,
+                                marginLeft,
                                 height: rowHeight,
                               }}
                               onClick={(e) => {

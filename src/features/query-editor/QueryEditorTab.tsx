@@ -35,6 +35,7 @@ import {
 } from "../table-viewer/types";
 import { cn } from "../../lib/utils";
 import { useToast } from "../../components/Toast";
+import { useVirtualColumns } from "../data-grid/useVirtualColumns";
 import { CellRenderer } from "../data-grid/CellRenderer";
 import { ColumnLabel } from "../data-grid/ColumnLabel";
 import { GridCopyActions } from "../data-grid/GridCopyActions";
@@ -110,7 +111,11 @@ function ResultGrid({
     x: number;
     y: number;
   } | null>(null);
-  const totalWidth = columns.length * COL_WIDTH;
+  const columnLayout = useMemo(
+    () => columns.map((_, index) => ({ index, width: COL_WIDTH })),
+    [columns],
+  );
+  const { visibleColumns, totalWidth } = useVirtualColumns(bodyRef, columnLayout);
   const enumCols = useMemo(() => detectEnumColumns(columns), [columns]);
 
   const virtualizer = useVirtualizer({
@@ -163,13 +168,13 @@ function ResultGrid({
         style={{ height: HEADER_HEIGHT }}
       >
         <div className="flex" style={{ width: totalWidth, minWidth: totalWidth }}>
-          {columns.map((col) => (
+          {visibleColumns.map(({ index, width, marginLeft }) => (
             <div
-              key={col.name}
+              key={index}
               className="flex items-center gap-1.5 px-2 overflow-hidden select-none shrink-0 bg-sidebar"
-              style={{ width: COL_WIDTH, minWidth: COL_WIDTH, height: HEADER_HEIGHT }}
+              style={{ width, marginLeft, height: HEADER_HEIGHT }}
             >
-              <ColumnLabel col={col} />
+              <ColumnLabel col={columns[index]} />
             </div>
           ))}
         </div>
@@ -201,9 +206,9 @@ function ResultGrid({
                   vrow.index % 2 === 0 ? "bg-content" : "bg-sidebar",
                 )}
               >
-                {columns.map((col, ci) => (
+                {visibleColumns.map(({ index: ci, width, marginLeft }) => (
                   <div
-                    key={col.name}
+                    key={ci}
                     role="gridcell"
                     tabIndex={-1}
                     onClick={() => setSelectedCell({ row: vrow.index, col: ci })}
@@ -229,7 +234,7 @@ function ResultGrid({
                         selectedCell?.col === ci &&
                         "ring-1 ring-inset ring-accent",
                     )}
-                    style={{ width: COL_WIDTH, minWidth: COL_WIDTH, height: rowHeight }}
+                    style={{ width, marginLeft, height: rowHeight }}
                   >
                     <CellRenderer
                       cell={rowData?.[ci] ?? { t: "null" }}
