@@ -83,21 +83,24 @@ export function SqlEditor({
   // Initial doc/extensions are read through refs so this effect can have empty deps: re-running
   // it would destroy the view on cleanup without recreating it, leaving the editor non-editable
   // once `extensions` changes (e.g. schema completions load or editor settings change).
+  const retainedState = useRef<EditorState | null>(null);
   const initialValueRef = useRef(initialValue);
   const extensionsRef = useRef(extensions);
   extensionsRef.current = extensions;
   useEffect(() => {
     if (!containerRef.current) return;
 
-    const state = EditorState.create({
+    const state = retainedState.current ?? EditorState.create({
       doc: initialValueRef.current,
       extensions: extensionsRef.current,
     });
 
+    retainedState.current = null;
     const view = new EditorView({ state, parent: containerRef.current });
     viewRef.current = view;
 
     return () => {
+      retainedState.current = view.state;
       view.destroy();
       viewRef.current = null;
     };

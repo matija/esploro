@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { Activity, useEffect } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { Loader2, Search, SquarePen, Settings } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -51,16 +51,13 @@ function StatusBar() {
 
   const tabConnectionId =
     activeTab?.tableContext?.connectionId ??
-    activeTab?.queryContext?.connectionId;
-  const sessionId =
-    (tabConnectionId ? activeSessions[tabConnectionId] : undefined) ??
-    activeTab?.sessionId ??
-    Object.values(activeSessions)[0];
-
-  const connEntry = sessionId
-    ? Object.entries(activeSessions).find(([, s]) => s === sessionId)
-    : null;
-  const connId = tabConnectionId ?? connEntry?.[0];
+    activeTab?.queryContext?.connectionId ??
+    activeTab?.roleContext?.connectionId ??
+    activeTab?.schemaContext?.connectionId;
+  const sessionId = tabConnectionId
+    ? activeSessions[tabConnectionId]
+    : activeTab?.sessionId ?? (activeTab?.type === "query" ? undefined : Object.values(activeSessions)[0]);
+  const connId = sessionId ? Object.entries(activeSessions).find(([, id]) => id === sessionId)?.[0] : undefined;
   const profile = connId ? profiles.find((p) => p.id === connId) : null;
   const database = activeTab?.tableContext?.database;
 
@@ -247,7 +244,6 @@ export function AppShell() {
     tabs,
     activeTabId,
     addTab,
-    closeTab,
     setActiveTab,
     updateTabTitle,
     activeSessions,
@@ -264,7 +260,6 @@ export function AppShell() {
       tabs: state.tabs,
       activeTabId: state.activeTabId,
       addTab: state.addTab,
-      closeTab: state.closeTab,
       setActiveTab: state.setActiveTab,
       updateTabTitle: state.updateTabTitle,
       activeSessions: state.activeSessions,
@@ -375,13 +370,6 @@ export function AppShell() {
         return;
       }
 
-      // ⌘W → Close active tab.
-      if (!e.shiftKey && !e.altKey && e.key.toLowerCase() === "w") {
-        e.preventDefault();
-        if (activeTabId && activeTabId !== "welcome") closeTab(activeTabId);
-        return;
-      }
-
       // ⌘1..⌘8 → jump to tab N. ⌘9 → jump to last tab (browser convention).
       if (!e.shiftKey && !e.altKey && /^[1-9]$/.test(e.key)) {
         e.preventDefault();
@@ -416,7 +404,6 @@ export function AppShell() {
     return () => window.removeEventListener("keydown", onKey);
   }, [
     addTab,
-    closeTab,
     setActiveTab,
     updateTabTitle,
     setCommandPaletteOpen,
@@ -476,9 +463,11 @@ export function AppShell() {
                 <WelcomeView />
               </div>
             )}
-            {activeTab?.type === "query" && (
-              <QueryEditorTab key={activeTab.id} tab={activeTab} />
-            )}
+            {tabs.filter((tab) => tab.type === "query").map((tab) => (
+              <Activity key={tab.id} mode={tab.id === activeTabId ? "visible" : "hidden"}>
+                <QueryEditorTab tab={tab} />
+              </Activity>
+            ))}
             {activeTab?.type === "table" && (
               <TableViewerTab key={activeTab.id} tab={activeTab} />
             )}

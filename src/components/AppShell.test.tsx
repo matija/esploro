@@ -356,6 +356,38 @@ describe("closing tabs", () => {
 // ─── The unsaved-edit guard ──────────────────────────────────────────────────
 
 describe("the unsaved-edit guard", () => {
+  it("keeps a query draft across tab switches and guards the close shortcut", async () => {
+    const user = renderShell();
+    await user.keyboard("{Meta>}t{/Meta}");
+    await user.type(await screen.findByLabelText("SQL editor"), "select 42");
+    await user.click(tab("Welcome"));
+    await user.keyboard("{Meta>}s{/Meta}");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(tab("Query")).getByLabelText("Unsaved changes")).toBeDefined();
+    await user.click(tab("Query"));
+    expect(screen.getByLabelText("SQL editor")).toHaveProperty("value", "select 42");
+    await user.keyboard("{Meta>}w{/Meta}");
+    await user.click(await screen.findByRole("button", { name: "Cancel" }));
+    expect(activeTabTitle()).toBe("Query");
+    await user.keyboard("{Meta>}w{/Meta}");
+    await user.click(await screen.findByRole("button", { name: "Discard" }));
+    expect(tabTitles()).toEqual(["Welcome"]);
+  });
+
+  it.each(["Close Others", "Close to Right"])("guards the full %s selection before closing any tabs", async (action) => {
+    const user = renderShell();
+    await user.keyboard("{Meta>}t{/Meta}");
+    await user.type(await screen.findByLabelText("SQL editor"), "select 1");
+    await user.keyboard("{Meta>},{/Meta}");
+    for (const choice of ["Cancel", "Discard"]) {
+      await user.pointer({ keys: "[MouseRight]", target: tab("Welcome") });
+      await user.click(screen.getByRole("button", { name: action }));
+      await user.click(await screen.findByRole("button", { name: choice }));
+      expect(tabTitles()).toEqual(choice === "Cancel" ? ["Welcome", "Query", "Appearance"] : ["Welcome"]);
+    }
+  });
+
+
   /** Opens the table tab and puts one pending edit in the grid. */
   async function editACell() {
     useAppStore.setState({ tabs: [WELCOME_TAB, TABLE_TAB], activeTabId: TABLE_TAB.id });

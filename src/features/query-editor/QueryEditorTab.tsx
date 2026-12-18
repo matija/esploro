@@ -10,7 +10,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import * as Dialog from "@radix-ui/react-dialog";
 import { useShallow } from "zustand/react/shallow";
 import {
@@ -24,8 +24,8 @@ import {
 } from "lucide-react";
 import type { Tab } from "../../store";
 import { useAppStore } from "../../store";
-import { withSessionRetry } from "../../lib/sessionRetry";
-import { queryEditorApi, savedQueriesApi } from "./api";
+import { useQueryRun } from "./useQueryRun";
+import { savedQueriesApi } from "./api";
 const SqlEditor = lazy(() => import("./SqlEditor").then((m) => ({ default: m.SqlEditor })));
 import type { QueryResult, ResultColumn } from "./types";
 import {
@@ -529,46 +529,39 @@ function RunButton({
 
 export function QueryEditorTab({ tab }: { tab: Tab }) {
   const { toast } = useToast();
-  const { profiles, activeSessions, setTabDirty, setTabError, setLastAction } = useAppStore(
+  const { profiles, activeSessions, setTabDirty, setQueryConnection } = useAppStore(
     useShallow((state) => ({
       profiles: state.profiles,
       activeSessions: state.activeSessions,
       setTabDirty: state.setTabDirty,
-      setTabError: state.setTabError,
-      setLastAction: state.setLastAction,
+      setQueryConnection: state.setQueryConnection,
     })),
   );
   const rqClient = useQueryClient();
 
   const initialSql = tab.queryContext?.sql ?? "";
   const currentSql = useRef(initialSql);
-  const savedSql = useRef(initialSql);
-  const [isDirty, setIsDirty] = useState(false);
+  const savedSql = useRef(tab.isDirty ? "" : initialSql);
+  const [isDirty, setIsDirty] = useState(!!tab.isDirty);
 
   const handleChange = useCallback((sql: string) => {
     currentSql.current = sql;
     setIsDirty(sql !== savedSql.current);
   }, []);
 
-  const [results, setResults] = useState<QueryResult[]>([]);
-  const [error, setError] = useState<import("./types").QueryError | null>(null);
-  const [runState, setRunState] = useState<RunState>("idle");
   const [saveOpen, setSaveOpen] = useState(false);
-  const [hasEverRun, setHasEverRun] = useState(false);
 
   const [resultHeight, setResultHeight] = useState(persistedResultHeight);
   const isDragging = useRef(false);
   const dragStart = useRef(0);
   const dragStartH = useRef(0);
   const savedQueryId = useRef(tab.queryContext?.savedQueryId);
-  const runStateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Use connectionId from queryContext — always looks up the live session from the store
   // so stale tab.sessionId values don't cause "Session not found" failures.
-  const [connectionId, setConnectionId] = useState<string | null>(
+  const connectionId =
     tab.queryContext?.connectionId ??
-      Object.entries(activeSessions).find(([, id]) => id === tab.sessionId)?.[0] ?? null,
-  );
+      Object.entries(activeSessions).find(([, id]) => id === tab.sessionId)?.[0] ?? null;
   const sessionId = connectionId ? (activeSessions[connectionId] ?? null) : null;
 
   // Build schema completions from React Query cache
@@ -602,61 +595,7 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
     return Object.keys(schema).length > 0 ? schema : undefined;
   }, [sessionId, rqClient]);
 
-  const setRunStateBriefly = useCallback((state: "success" | "error") => {
-    setRunState(state);
-    if (runStateTimerRef.current) clearTimeout(runStateTimerRef.current);
-    runStateTimerRef.current = setTimeout(() => setRunState("idle"), 1500);
-  }, []);
-
-  const runMutation = useMutation({
-    mutationFn: async (sqlText: string) => {
-      if (!connectionId) throw new Error("No active connection");
-      return withSessionRetry(connectionId, (sid) => queryEditorApi.executeSql(sid, sqlText), toast);
-    },
-    onSuccess: (data) => {
-      setResults(data);
-      const firstError = data.find((r) => r.error != null)?.error ?? null;
-      setError(firstError);
-      setRunStateBriefly(firstError ? "error" : "success");
-      const totalMs = data.reduce((sum, r) => sum + r.executionMs, 0);
-      const totalRows = data.reduce((sum, r) => sum + r.rows.length, 0);
-      setLastAction({
-        label: firstError ? "Query error" : "Query executed",
-        durationMs: totalMs,
-        rowCount: totalRows,
-        timestamp: Date.now(),
-      });
-      // Invalidate caches that the SQL may have affected (DDL/DML)
-      if (sessionId) {
-        void rqClient.invalidateQueries({ queryKey: ["schemas", sessionId] });
-        void rqClient.invalidateQueries({ queryKey: ["objects", sessionId] });
-        void rqClient.invalidateQueries({ queryKey: ["columns", sessionId] });
-        void rqClient.invalidateQueries({ queryKey: ["roles", sessionId] });
-      }
-      if (firstError) {
-        toast(`Query error: ${firstError.message}`, "error");
-      } else {
-        const summary = [`${totalRows.toLocaleString()} row${totalRows !== 1 ? "s" : ""}`,
-          `${totalMs.toLocaleString()}ms`].filter(Boolean).join(" — ");
-        toast(`Query completed — ${summary}`, "success");
-      }
-    },
-    onError: (e: Error) => {
-      setError({ message: e.message, position: null, code: null });
-      setRunStateBriefly("error");
-      toast(`Query failed: ${e.message}`, "error");
-    },
-  });
-
-  const handleRun = useCallback(
-    (sqlText: string) => {
-      setError(null);
-      setRunState("pending");
-      setHasEverRun(true);
-      runMutation.mutate(sqlText);
-    },
-    [runMutation],
-  );
+  const { handleRun, runState, results, error, showResultPane } = useQueryRun(tab.id, connectionId);
 
   const handleSave = useCallback(
     async (name: string, folder: string, sql = currentSql.current) => {
@@ -692,22 +631,6 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
   useEffect(() => {
     setTabDirty(tab.id, isDirty);
   }, [isDirty, tab.id, setTabDirty]);
-
-  // Sync query error state into tab strip (only while tab is not active)
-  useEffect(() => {
-    setTabError(tab.id, error !== null);
-  }, [error, tab.id, setTabError]);
-
-  // Clear dirty and error on unmount
-  useEffect(() => () => {
-    setTabDirty(tab.id, false);
-    setTabError(tab.id, false);
-  }, [tab.id, setTabDirty, setTabError]);
-
-  // Clear run state timer on unmount
-  useEffect(() => () => {
-    if (runStateTimerRef.current) clearTimeout(runStateTimerRef.current);
-  }, []);
 
   // ⌘S keyboard shortcut
   useEffect(() => {
@@ -754,7 +677,6 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
   }, []);
 
   const hasResults = results.length > 0;
-  const showResultPane = hasResults || hasEverRun;
 
   return (
     <div className="flex flex-col h-full overflow-hidden">
@@ -771,7 +693,8 @@ export function QueryEditorTab({ tab }: { tab: Tab }) {
           <select
             aria-label="Query connection"
             value={connectionId ?? ""}
-            onChange={(event) => setConnectionId(event.target.value || null)}
+            disabled={runState === "pending"}
+            onChange={(event) => setQueryConnection(tab.id, event.target.value || null)}
             className="min-w-0 bg-transparent text-xs"
           >
             <option value="">Select connection</option>

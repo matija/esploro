@@ -6,42 +6,28 @@ import { cn, truncateSmart } from "../lib/utils";
 import { useConfirm } from "./ConfirmDialog";
 import { useMenuDismiss } from "../lib/useMenuDismiss";
 
-type ContextMenuState = { tab: Tab; x: number; y: number };
+type ContextMenuState = { tabId: string; x: number; y: number };
 
 const menuItemClass =
   "flex w-full items-center px-3 py-1.5 text-xs text-label hover:bg-hover transition-colors duration-[var(--motion-fast)] text-left disabled:opacity-40 disabled:cursor-not-allowed";
 
-// Prompts to discard unsaved edits (including draft rows, reflected in tab.isDirty)
-// before closing a dirty tab. Resolves true if it's safe to proceed.
-async function guardTabClose(
-  tab: Tab,
-  confirm: ReturnType<typeof useConfirm>,
-): Promise<boolean> {
-  if (!tab.isDirty) return true;
-  return confirm({
-    title: "Discard unsaved changes?",
-    description: `"${tab.title}" has unsaved changes. They will be lost if you close it.`,
-    confirmLabel: "Discard",
-    cancelLabel: "Cancel",
-    destructive: true,
-  });
-}
+type CloseRequest = (tabs: Tab[]) => void;
 
 function TabContextMenu({
   menu,
+  tab,
   tabs,
+  requestClose,
   onClose,
 }: {
   menu: ContextMenuState;
+  tab: Tab;
   tabs: Tab[];
+  requestClose: CloseRequest;
   onClose: () => void;
 }) {
-  const { closeTab, closeOtherTabs, closeTabsToRight } = useAppStore();
-  const confirm = useConfirm();
-
   useMenuDismiss(onClose);
 
-  const { tab } = menu;
   const tabIdx = tabs.findIndex((t) => t.id === tab.id);
   const hasOthers = tabs.some((t) => t.id !== tab.id);
   const hasRight = tabIdx >= 0 && tabIdx < tabs.length - 1;
@@ -54,11 +40,9 @@ function TabContextMenu({
     >
       <button
         type="button"
-        onClick={async () => {
+        onClick={() => {
           onClose();
-          if (await guardTabClose(tab, confirm)) {
-            closeTab(tab.id);
-          }
+          requestClose([tab]);
         }}
         className={menuItemClass}
       >
@@ -67,7 +51,7 @@ function TabContextMenu({
       <button
         type="button"
         onClick={() => {
-          closeOtherTabs(tab.id);
+          requestClose(tabs.filter((other) => other.id !== tab.id));
           onClose();
         }}
         disabled={!hasOthers}
@@ -78,7 +62,7 @@ function TabContextMenu({
       <button
         type="button"
         onClick={() => {
-          closeTabsToRight(tab.id);
+          requestClose(tabs.slice(tabIdx + 1));
           onClose();
         }}
         disabled={!hasRight}
@@ -125,14 +109,15 @@ function tabIcon(tab: Tab, active: boolean) {
 function TabItem({
   tab,
   active,
+  requestClose,
   onContextMenu,
 }: {
   tab: Tab;
   active: boolean;
+  requestClose: CloseRequest;
   onContextMenu: (e: React.MouseEvent) => void;
 }) {
-  const { setActiveTab, closeTab } = useAppStore();
-  const confirm = useConfirm();
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
   const tabRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -181,11 +166,9 @@ function TabItem({
       )}
       <button
         type="button"
-        onClick={async (e) => {
+        onClick={(e) => {
           e.stopPropagation();
-          if (await guardTabClose(tab, confirm)) {
-            closeTab(tab.id);
-          }
+          requestClose([tab]);
         }}
         className={cn(
           "rounded p-0.5 transition-colors duration-[var(--motion-fast)] shrink-0 ml-0.5",
@@ -202,8 +185,40 @@ function TabItem({
 }
 
 export function TabBar() {
-  const { tabs, activeTabId } = useAppStore();
+  const { tabs, activeTabId, closeTabs } = useAppStore();
+  const confirm = useConfirm();
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const menuTab = tabs.find((tab) => tab.id === contextMenu?.tabId);
+
+  async function requestClose(targets: Tab[]) {
+    const dirty = targets.filter((tab) => tab.isDirty);
+    if (dirty.length) {
+      const confirmed = await confirm({
+        title: "Discard unsaved changes?",
+        description: dirty.length === 1
+          ? `"${dirty[0].title}" has unsaved changes. They will be lost if you close it.`
+          : `${dirty.length} tabs have unsaved changes. They will be lost if you close them.`,
+        confirmLabel: "Discard",
+        cancelLabel: "Cancel",
+        destructive: true,
+      });
+      if (!confirmed) return;
+    }
+    closeTabs(new Set(targets.map((tab) => tab.id)));
+  }
+
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== "w") return;
+      event.preventDefault();
+      const active = tabs.find((tab) => tab.id === activeTabId);
+      if (active && active.type !== "welcome" && !document.querySelector('[role="dialog"]')) {
+        void requestClose([active]);
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  });
 
   return (
     <>
@@ -218,16 +233,19 @@ export function TabBar() {
             key={tab.id}
             tab={tab}
             active={tab.id === activeTabId}
+            requestClose={requestClose}
             onContextMenu={(e) => {
               e.preventDefault();
-              setContextMenu({ tab, x: e.clientX, y: e.clientY });
+              setContextMenu({ tabId: tab.id, x: e.clientX, y: e.clientY });
             }}
           />
         ))}
       </div>
-      {contextMenu && (
+      {contextMenu && menuTab && (
         <TabContextMenu
           menu={contextMenu}
+          tab={menuTab}
+          requestClose={requestClose}
           tabs={tabs}
           onClose={() => setContextMenu(null)}
         />

@@ -122,7 +122,12 @@ function renderWithProviders(ui: ReactNode) {
 /** Renders the tab and waits for the lazy editor to arrive. */
 async function renderEditor(tab: Tab = TAB) {
   const user = userEvent.setup();
-  renderWithProviders(<QueryEditorTab tab={tab} />);
+  useAppStore.setState({ tabs: [tab] });
+  function ActiveEditor() {
+    const current = useAppStore((state) => state.tabs[0]);
+    return <QueryEditorTab tab={current} />;
+  }
+  renderWithProviders(<ActiveEditor />);
   await screen.findByLabelText("SQL editor");
   return user;
 }
@@ -192,6 +197,35 @@ describe("saving a query", () => {
 });
 
 describe("running a query", () => {
+  it("ignores keyboard runs without a session and during an active run", async () => {
+    const pending = deferred<QueryResult[]>();
+    executeSql.mockReturnValue(pending.promise);
+    const user = await renderEditor();
+    const editor = screen.getByLabelText("SQL editor");
+    const profile = screen.getByLabelText("Query connection");
+    await user.selectOptions(profile, "");
+    await user.type(editor, "{Meta>}{Enter}{/Meta}");
+    expect(executeSql).not.toHaveBeenCalled();
+    await user.selectOptions(profile, "conn-1");
+    await user.click(runButton());
+    await user.type(editor, "{Meta>}{Enter}{/Meta}");
+    expect(profile).toHaveProperty("disabled", true);
+    expect(executeSql).toHaveBeenCalledTimes(1);
+    pending.resolve([selectResult()]);
+    await screen.findByText("2 rows");
+    expect(profile).toHaveProperty("disabled", false);
+  });
+
+  it("clears previous rows on a failed rerun", async () => {
+    const user = await renderEditor();
+    await user.click(runButton());
+    await screen.findByText("2 rows");
+    executeSql.mockRejectedValueOnce(new Error("Transport failed"));
+    await user.click(runButton());
+    await screen.findByText("Transport failed");
+    expect(screen.queryAllByRole("gridcell")).toHaveLength(0);
+  });
+
   it("runs the latest edits without rewriting an already dirty tab", async () => {
     const user = await renderEditor();
     await user.click(runButton());

@@ -136,14 +136,13 @@ interface AppState {
   tabs: Tab[];
   activeTabId: string | null;
   addTab: (tab: Omit<Tab, "id">) => string;
-  closeTab: (id: string) => void;
+  closeTabs: (ids: Set<string>) => void;
   setActiveTab: (id: string) => void;
+  setQueryConnection: (id: string, connectionId: string | null) => void;
   setTabDirty: (id: string, isDirty: boolean) => void;
   setTabLoading: (id: string, isLoading: boolean) => void;
   setTabError: (id: string, isError: boolean) => void;
   updateTableTabState: (id: string, tableState: NonNullable<Tab["tableState"]>) => void;
-  closeOtherTabs: (id: string) => void;
-  closeTabsToRight: (id: string) => void;
   updateTabTitle: (id: string, title: string) => void;
 
   // Connections
@@ -265,24 +264,36 @@ export const useAppStore = create<AppState>()(
 
       addTab: (tabInfo) => {
         const id = crypto.randomUUID();
-        set((s) => ({
-          tabs: [...s.tabs, { ...tabInfo, id }],
-          activeTabId: id,
-        }));
+        set((s) => {
+          const tab = { ...tabInfo, id };
+          if (tab.type === "query" && tab.sessionId && !tab.queryContext?.connectionId) {
+            const connectionId = Object.keys(s.activeSessions).find((key) => s.activeSessions[key] === tab.sessionId);
+            if (connectionId) tab.queryContext = { sql: "", ...tab.queryContext, connectionId };
+          }
+          return { tabs: [...s.tabs, tab], activeTabId: id };
+        });
         return id;
       },
 
-      closeTab: (id) =>
+      closeTabs: (ids) =>
         set((s) => {
-          const tabs = s.tabs.filter((t) => t.id !== id);
-          const activeTabId: string | null =
-            s.activeTabId === id
-              ? (tabs[tabs.length - 1]?.id ?? null)
-              : s.activeTabId;
+          const tabs = s.tabs.filter((t) => !ids.has(t.id));
+          const activeTabId = tabs.some((t) => t.id === s.activeTabId)
+            ? s.activeTabId
+            : tabs.at(-1)?.id ?? null;
           return { tabs, activeTabId };
         }),
 
-      setActiveTab: (id) => set({ activeTabId: id }),
+      setActiveTab: (id) => set((s) => s.tabs.some((tab) => tab.id === id) ? { activeTabId: id } : s),
+
+      setQueryConnection: (id, connectionId) =>
+        set((s) => ({
+          tabs: s.tabs.map((tab) => tab.id === id && tab.type === "query" ? {
+            ...tab,
+            sessionId: connectionId ? s.activeSessions[connectionId] : undefined,
+            queryContext: { sql: "", ...tab.queryContext, connectionId: connectionId ?? undefined },
+          } : tab),
+        })),
 
       setTabDirty: (id, isDirty) =>
         set((s) => ({
@@ -307,22 +318,6 @@ export const useAppStore = create<AppState>()(
               : t,
           ),
         })),
-
-      closeOtherTabs: (id) =>
-        set((s) => {
-          const tabs = s.tabs.filter((t) => t.id === id);
-          if (tabs.length === 0) return s;
-          return { tabs, activeTabId: id };
-        }),
-
-      closeTabsToRight: (id) =>
-        set((s) => {
-          const idx = s.tabs.findIndex((t) => t.id === id);
-          if (idx < 0) return s;
-          const tabs = s.tabs.slice(0, idx + 1);
-          const activeTabId = tabs.some((t) => t.id === s.activeTabId) ? s.activeTabId : id;
-          return { tabs, activeTabId };
-        }),
 
       updateTabTitle: (id, title) =>
         set((s) => ({
