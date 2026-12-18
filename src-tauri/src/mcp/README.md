@@ -143,7 +143,7 @@ HTTP admission permits at most 16 active sockets. Header receipt and body receip
 
 `notifications/cancelled` messages identify active work through `params.requestId`. Duplicate active request IDs fail instead of replacing work. Explicit cancellation, disable, and grant revocation cancel MCP work. Token replacement cancels HTTP work. HTTP disconnect alone does not cancel a request. Closing the stdio client ends work in its child process.
 
-Tool execution failures return `isError: true`. Read `structuredContent.kind` for the category and `structuredContent.error` for the message. Only a `Busy` rejection sets `structuredContent.retryable` to true. Wait for a slot before retrying. A `Timeout` means the execution budget expired. Protocol and argument errors use JSON-RPC errors. SQL rejection messages identify the unsupported category without echoing SQL or credentials.
+Tool execution failures return `isError: true`. Read `structuredContent.error` for the message. Only a capacity rejection sets `structuredContent.retryable` to true. Wait for a slot before retrying. Timeouts do not advise automatic retry. Protocol and argument errors use JSON-RPC errors. SQL rejection messages identify the unsupported category without echoing SQL or credentials.
 
 ## SQL policy
 

@@ -157,7 +157,6 @@ fn tool_error(error: AppError) -> Value {
         "content": [{"type": "text", "text": text}],
         "structuredContent": {
             "error": text,
-            "kind": error.kind(),
             "retryable": matches!(error, AppError::McpBusy),
         },
         "isError": true
@@ -329,11 +328,13 @@ mod tests {
             ),
         ] {
             let text = error.to_string();
+            assert_eq!(error.kind(), kind);
             let response = tool_error(error);
             assert_eq!(response["isError"], true);
-            assert_eq!(response["structuredContent"]["error"], text);
-            assert_eq!(response["structuredContent"]["kind"], kind);
-            assert_eq!(response["structuredContent"]["retryable"], retryable);
+            assert_eq!(
+                response["structuredContent"],
+                json!({"error": text, "retryable": retryable})
+            );
         }
     }
 
