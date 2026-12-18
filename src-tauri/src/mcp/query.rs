@@ -96,7 +96,7 @@ fn remaining_millis(deadline: tokio::time::Instant) -> Result<u64, AppError> {
         .saturating_duration_since(tokio::time::Instant::now())
         .as_millis();
     if milliseconds == 0 {
-        return Err(AppError::Connection("Query timed out".into()));
+        return Err(AppError::McpTimeout("Query timed out".into()));
     }
     Ok(milliseconds.min(i32::MAX as u128) as u64)
 }
@@ -159,7 +159,7 @@ pub(crate) async fn execute_until(
         DriverSession::Postgres(pool) => {
             let client = tokio::time::timeout_at(deadline, pool.get())
                 .await
-                .map_err(|_| AppError::Connection("Query timed out".into()))??;
+                .map_err(|_| AppError::McpTimeout("Query timed out".into()))??;
             let client = deadpool_postgres::Object::take(client);
             let _cancel = PgCancellation(client.cancel_token());
             tokio::time::timeout_at(deadline, async {
@@ -225,12 +225,12 @@ pub(crate) async fn execute_until(
                 Ok::<_, AppError>(())
             })
             .await
-            .map_err(|_| AppError::Connection("Query timed out; connection discarded".into()))??;
+            .map_err(|_| AppError::McpTimeout("Query timed out; connection discarded".into()))??;
         }
         DriverSession::Mysql(pool) => {
             let conn = tokio::time::timeout_at(deadline, crate::db::mysql_conn(pool))
                 .await
-                .map_err(|_| AppError::Connection("Query timed out".into()))??;
+                .map_err(|_| AppError::McpTimeout("Query timed out".into()))??;
             let mut isolated = crate::db::IsolatedMysql(Some(conn));
             let conn = isolated.0.as_mut().unwrap();
             let _cancel = MysqlCancellation(pool.clone(), conn.id());
@@ -286,7 +286,7 @@ pub(crate) async fn execute_until(
             )
             .await;
             result.map_err(|_| {
-                AppError::Connection("Query timed out; connection discarded".into())
+                AppError::McpTimeout("Query timed out; connection discarded".into())
             })??;
         }
     }

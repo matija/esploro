@@ -60,16 +60,14 @@ pub(crate) async fn database_request<T>(
     deadline: tokio::time::Instant,
     work: impl AsyncFnOnce(tokio::time::Instant) -> Result<T, crate::AppError>,
 ) -> Result<T, crate::AppError> {
-    let _permit = DATABASE_TOOLS.try_acquire().map_err(|_| {
-        crate::AppError::Connection(
-            "busy: retryable; two database tools are already running".into(),
-        )
-    })?;
+    let _permit = DATABASE_TOOLS
+        .try_acquire()
+        .map_err(|_| crate::AppError::McpBusy)?;
     let result = tokio::time::timeout_at(deadline, work(deadline))
         .await
-        .map_err(|_| crate::AppError::Connection("Database tool timed out".into()))?;
+        .map_err(|_| crate::AppError::McpTimeout("Database tool timed out".into()))?;
     if tokio::time::Instant::now() >= deadline {
-        return Err(crate::AppError::Connection(
+        return Err(crate::AppError::McpTimeout(
             "Database tool timed out".into(),
         ));
     }

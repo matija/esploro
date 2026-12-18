@@ -12,6 +12,7 @@ function status(entry: Activity) {
   if (entry.status === "succeeded") return "Success";
   if (entry.status === "failed") {
     if (entry.error?.kind === "Validation") return "Rejected";
+    if (entry.error?.kind === "Timeout") return "Timed out";
     if (entry.error?.kind === "Connection" && entry.error.message.startsWith("Query timed out")) return "Timed out";
   }
   return entry.status[0].toUpperCase() + entry.status.slice(1);

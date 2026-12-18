@@ -226,6 +226,7 @@ async fn cancellation_eof_and_closed_stdout_interrupt_running_queries() {
     let busy = client.reply();
     assert_eq!(busy["id"], 3);
     assert_eq!(busy["result"]["structuredContent"]["retryable"], true);
+    assert_eq!(busy["result"]["structuredContent"]["kind"], "Busy");
     client.send(cancel(1));
     let cancelled = client.reply();
     assert_eq!(cancelled["id"], 1);

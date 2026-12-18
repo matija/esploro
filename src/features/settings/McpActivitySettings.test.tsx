@@ -68,6 +68,7 @@ it.each([
   ["succeeded", null, "Success"],
   ["interrupted", null, "Interrupted"],
   ["failed", { kind: "Validation", message: "Only read-only SQL is allowed", code: null, position: null }, "Rejected"],
+  ["failed", { kind: "Timeout", message: "Deadline exceeded", code: null, position: null }, "Timed out"],
   ["failed", { kind: "Connection", message: "Query timed out; connection discarded", code: null, position: null }, "Timed out"],
   ["failed", { kind: "Sql", message: "Syntax error", code: "42601", position: 8 }, "Failed"],
 ] as const)("renders %s as %s with error details", async (state, error, label) => {

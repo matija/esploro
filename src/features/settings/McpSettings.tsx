@@ -4,6 +4,10 @@ import { useQuery } from "@tanstack/react-query";
 import { settingsApi } from "./api";
 import { connectionsApi } from "../connections/api";
 
+type Operation =
+  | { phase: "idle" | "confirming" | "pending" }
+  | { phase: "success" | "error"; message: string };
+
 export function McpSettings() {
   const status = useQuery({ queryKey: ["mcp-status"], queryFn: settingsApi.getMcpStatus, refetchInterval: 5000 });
   const endpoint = useQuery({ queryKey: ["mcp-endpoint"], queryFn: settingsApi.getMcpEndpoint });
@@ -15,37 +19,29 @@ export function McpSettings() {
     enabled: localLaunchAllowed,
   });
   const profiles = useQuery({ queryKey: ["connections"], queryFn: connectionsApi.list });
-  const [busy, setBusy] = useState(false);
-  const [confirmReplacement, setConfirmReplacement] = useState(false);
-  const [token, setToken] = useState<string>();
-  const [revealed, setRevealed] = useState(false);
-  const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
+  const [operation, setOperation] = useState<Operation>({ phase: "idle" });
+  const [revealedToken, setRevealedToken] = useState<string>();
+  const busy = operation.phase === "pending" || operation.phase === "confirming";
 
   async function change(action: () => Promise<unknown>, replacement = false) {
-    setBusy(true);
-    setError("");
-    setMessage("");
-    if (replacement) {
-      setToken(undefined);
-      setRevealed(false);
-      setConfirmReplacement(false);
-    }
+    setOperation({ phase: "pending" });
+    setRevealedToken(undefined);
+    let result: Operation;
     try {
       await action();
-      setMessage(replacement ? "Token replaced. Replace the configuration in every agent." : "MCP settings updated.");
+      result = {
+        phase: "success",
+        message: replacement ? "Token replaced. Replace the configuration in every agent." : "MCP settings updated.",
+      };
     } catch {
-      setError("MCP change failed. Review the current listener and access settings, then retry.");
-    } finally {
-      await Promise.all([policy.refetch(), status.refetch()]);
-      setBusy(false);
+      result = { phase: "error", message: "MCP change failed. Review the current listener and access settings, then retry." };
     }
+    await Promise.all([policy.refetch(), status.refetch()]);
+    setOperation(result);
   }
 
   async function act(action: "reveal" | "token" | "endpoint" | "config" | "local-config") {
-    setBusy(true);
-    setError("");
-    setMessage("");
+    setOperation({ phase: "pending" });
     try {
       if (action === "endpoint") {
         await navigator.clipboard.writeText(endpoint.data!);
@@ -54,23 +50,24 @@ export function McpSettings() {
           mcpServers: { esploro: { command: executablePath.data, args: ["mcp", "--stdio"] } },
         }, null, 2));
       } else {
-        const secret = token ?? await settingsApi.getMcpToken();
-        setToken(secret);
+        const secret = await settingsApi.getMcpToken();
         if (action === "reveal") {
-          setRevealed(true);
+          setRevealedToken(secret);
+          setOperation({ phase: "idle" });
           return;
         }
         await navigator.clipboard.writeText(action === "token" ? secret : JSON.stringify({
           mcpServers: { esploro: { type: "http", url: endpoint.data, headers: { Authorization: `Bearer ${secret}` } } },
         }, null, 2));
       }
-      setMessage("Copied to clipboard.");
+      setOperation({ phase: "success", message: "Copied to clipboard." });
     } catch {
-      setError(action === "local-config"
-        ? "Could not copy the local configuration. Check clipboard access, then retry."
-        : "Could not access the token or clipboard. Check Keychain and clipboard access, then retry.");
-    } finally {
-      setBusy(false);
+      setOperation({
+        phase: "error",
+        message: action === "local-config"
+          ? "Could not copy the local configuration. Check clipboard access, then retry."
+          : "Could not access the token or clipboard. Check Keychain and clipboard access, then retry.",
+      });
     }
   }
 
@@ -104,19 +101,19 @@ export function McpSettings() {
       </div>
       <div className="space-y-2">
         <h3 className="font-medium">Bearer token</h3>
-        <code className="block break-all">{revealed ? token : "••••••••"}</code>
+        <code className="block break-all">{revealedToken ?? "••••••••"}</code>
         <div className="flex gap-2">
-          <button className={buttonClass} disabled={busy} onClick={() => revealed ? setRevealed(false) : void act("reveal")}>{revealed ? "Hide token" : "Reveal token"}</button>
+          <button className={buttonClass} disabled={busy} onClick={() => revealedToken ? setRevealedToken(undefined) : void act("reveal")}>{revealedToken ? "Hide token" : "Reveal token"}</button>
           <button className={buttonClass} disabled={busy} onClick={() => void act("token")}>Copy token</button>
         </div>
         <p className="text-tertiary">Keep this token secret. It grants access to permitted connections.</p>
       </div>
       <div className="space-y-2">
-        <button className={buttonClass} disabled={busy} onClick={() => setConfirmReplacement(true)}>Replace token</button>
-        {confirmReplacement && <div role="dialog" aria-label="Replace MCP token" aria-modal="true">
-          <p>Replace the token? This stops current MCP work and invalidates the old token. Replace the configuration in every agent afterward. If replacement fails, the previous token remains valid; check listener status.</p>
+        <button className={buttonClass} disabled={busy} onClick={() => setOperation({ phase: "confirming" })}>Replace token</button>
+        {operation.phase === "confirming" && <div role="dialog" aria-label="Replace MCP token" aria-modal="true">
+          <p>Replace the token? This stops current HTTP work and invalidates the old token. Update every HTTP agent afterward. Local launch is unaffected. If replacement fails, check listener status before retrying.</p>
           <button className={buttonClass} onClick={() => void change(settingsApi.replaceMcpToken, true)}>Confirm replacement</button>
-          <button className={buttonClass} onClick={() => setConfirmReplacement(false)}>Cancel</button>
+          <button className={buttonClass} onClick={() => setOperation({ phase: "idle" })}>Cancel</button>
         </div>}
       </div>
       <div className="space-y-2">
@@ -131,8 +128,8 @@ export function McpSettings() {
         <button className={buttonClass} disabled={busy || !localLaunchAllowed || !executablePath.data || !!executablePath.error} onClick={() => void act("local-config")}>Copy local configuration</button>
       </div>
       <p className="text-tertiary">Only permitted Connection profiles are exposed read-only. Query results can reach cloud agents. Use restricted database Roles to limit access to sensitive data. Read-only access is not absolute isolation and does not prevent data disclosure.</p>
-      {message && <p role="status">{message}</p>}
-      {error && <p role="alert">{error}</p>}
+      {operation.phase === "success" && <p role="status">{operation.message}</p>}
+      {operation.phase === "error" && <p role="alert">{operation.message}</p>}
     </SettingsSection>
   );
 }

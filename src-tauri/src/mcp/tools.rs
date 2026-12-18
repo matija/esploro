@@ -153,7 +153,15 @@ async fn call(
 
 fn tool_error(error: AppError) -> Value {
     let text = error.to_string();
-    json!({"content":[{"type":"text","text":text}],"structuredContent":{"error":text,"retryable":text.starts_with("busy:")},"isError":true})
+    json!({
+        "content": [{"type": "text", "text": text}],
+        "structuredContent": {
+            "error": text,
+            "kind": error.kind(),
+            "retryable": matches!(error, AppError::McpBusy),
+        },
+        "isError": true
+    })
 }
 
 async fn call_with_policy(
@@ -299,6 +307,35 @@ async fn call_until(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_capacity_rejections_advise_retry() {
+        for (error, kind, retryable) in [
+            (AppError::McpBusy, "Busy", true),
+            (
+                AppError::Connection("busy: database unavailable".into()),
+                "Connection",
+                false,
+            ),
+            (
+                AppError::McpTimeout("Query timed out".into()),
+                "Timeout",
+                false,
+            ),
+            (
+                AppError::Validation("Invalid query".into()),
+                "Validation",
+                false,
+            ),
+        ] {
+            let text = error.to_string();
+            let response = tool_error(error);
+            assert_eq!(response["isError"], true);
+            assert_eq!(response["structuredContent"]["error"], text);
+            assert_eq!(response["structuredContent"]["kind"], kind);
+            assert_eq!(response["structuredContent"]["retryable"], retryable);
+        }
+    }
 
     fn tool_state(
         grants: &[&str],

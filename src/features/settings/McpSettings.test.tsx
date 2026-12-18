@@ -234,3 +234,19 @@ it("refreshes known state after failures without disclosing secrets", async () =
   expect(fake.getMcpStatus.mock.calls.length).toBeGreaterThan(1);
   expect(screen.queryByText(/private-secret/)).toBeNull();
 });
+
+it("prevents competing changes during confirmation and fetches fresh credentials after hiding", async () => {
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue();
+  mount();
+  await user.click(screen.getByRole("button", { name: "Reveal token" }));
+  await user.click(await screen.findByRole("button", { name: "Hide token" }));
+  await user.click(screen.getByRole("button", { name: "Replace token" }));
+  expect(screen.getByRole("button", { name: "Copy token" })).toHaveProperty("disabled", true);
+  expect(screen.getByRole("checkbox", { name: "Enable MCP" })).toHaveProperty("disabled", true);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  fake.getMcpToken.mockResolvedValue("rotated");
+  await user.click(screen.getByRole("button", { name: "Copy token" }));
+  expect(copy).toHaveBeenLastCalledWith("rotated");
+  expect(screen.queryByText("rotated")).toBeNull();
+});

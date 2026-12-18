@@ -26,6 +26,10 @@ struct AppErrorWire {
 pub enum AppError {
     #[error("Session not found")]
     SessionNotFound,
+    #[error("busy: retryable; two database tools are already running")]
+    McpBusy,
+    #[error("{0}")]
+    McpTimeout(String),
     #[error("{0}")]
     Connection(String),
     #[error("{message}")]
@@ -50,6 +54,8 @@ impl AppError {
     pub fn kind(&self) -> &'static str {
         match self {
             AppError::SessionNotFound => "SessionNotFound",
+            AppError::McpBusy => "Busy",
+            AppError::McpTimeout(_) => "Timeout",
             AppError::Connection(_) => "Connection",
             AppError::Sql { .. } => "Sql",
             AppError::Validation(_) => "Validation",
@@ -96,7 +102,8 @@ impl AppError {
             AppError::License(m) => AppError::License(format!("{ctx}  {m}")),
             AppError::Io(m) => AppError::Io(format!("{ctx}  {m}")),
             AppError::Internal(m) => AppError::Internal(format!("{ctx}  {m}")),
-            AppError::SessionNotFound => AppError::SessionNotFound,
+            AppError::SessionNotFound | AppError::McpBusy => self,
+            AppError::McpTimeout(m) => AppError::McpTimeout(format!("{ctx}  {m}")),
         }
     }
 }

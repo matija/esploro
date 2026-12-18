@@ -14,25 +14,51 @@ pub enum McpStatus {
 }
 
 pub struct McpLifecycle<L = McpListener> {
-    inner: Mutex<Inner<L>>,
+    inner: Mutex<ListenerState<L>>,
     transition: Mutex<()>,
 }
 
-struct Inner<L> {
-    status: McpStatus,
-    token: Option<String>,
-    listener: Option<L>,
+enum ListenerState<L> {
+    Starting,
+    Running {
+        token: String,
+        listener: L,
+    },
+    Error {
+        message: String,
+        token: Option<String>,
+    },
+    Stopped,
+}
+
+impl<L> ListenerState<L> {
+    fn status(&self) -> McpStatus {
+        match self {
+            Self::Starting => McpStatus::Starting,
+            Self::Running { .. } => McpStatus::Running,
+            Self::Error { message, .. } => McpStatus::Error {
+                message: message.clone(),
+            },
+            Self::Stopped => McpStatus::Stopped,
+        }
+    }
+
+    fn token(&self) -> Option<&str> {
+        match self {
+            Self::Running { token, .. }
+            | Self::Error {
+                token: Some(token), ..
+            } => Some(token),
+            _ => None,
+        }
+    }
 }
 
 impl<L> Default for McpLifecycle<L> {
     fn default() -> Self {
         Self {
             transition: Mutex::new(()),
-            inner: Mutex::new(Inner {
-                status: McpStatus::Starting,
-                token: None,
-                listener: None,
-            }),
+            inner: Mutex::new(ListenerState::Starting),
         }
     }
 }
@@ -44,42 +70,43 @@ impl<L> McpLifecycle<L> {
         Fut: std::future::Future<Output = Result<L, String>>,
     {
         let mut inner = self.inner.lock().await;
-        if inner.status != McpStatus::Starting {
+        if !matches!(*inner, ListenerState::Starting) {
             return;
         }
-        match token {
-            Ok(token) => {
-                inner.token = Some(token.clone());
-                match bind(token).await {
-                    Ok(listener) => {
-                        inner.listener = Some(listener);
-                        inner.status = McpStatus::Running;
-                    }
-                    Err(message) => inner.status = McpStatus::Error { message },
-                }
-            }
-            Err(message) => inner.status = McpStatus::Error { message },
-        }
+        *inner = match token {
+            Ok(token) => match bind(token.clone()).await {
+                Ok(listener) => ListenerState::Running { token, listener },
+                Err(message) => ListenerState::Error {
+                    message,
+                    token: Some(token),
+                },
+            },
+            Err(message) => ListenerState::Error {
+                message,
+                token: None,
+            },
+        };
     }
 
     async fn prepare(&self, enabled: bool) -> bool {
         let mut inner = self.inner.lock().await;
-        if !enabled {
-            inner.status = McpStatus::Stopped;
+        if matches!(*inner, ListenerState::Running { .. }) {
             return false;
         }
-        if inner.listener.is_some() {
-            return false;
-        }
-        inner.status = McpStatus::Starting;
-        true
+        *inner = if enabled {
+            ListenerState::Starting
+        } else {
+            ListenerState::Stopped
+        };
+        enabled
     }
 
     async fn stop(&self) -> Option<L> {
         let mut inner = self.inner.lock().await;
-        inner.status = McpStatus::Stopped;
-        inner.token = None;
-        inner.listener.take()
+        match std::mem::replace(&mut *inner, ListenerState::Stopped) {
+            ListenerState::Running { listener, .. } => Some(listener),
+            _ => None,
+        }
     }
 }
 
@@ -147,7 +174,8 @@ impl McpLifecycle {
         match persist().await {
             Ok(token) => Ok(token),
             Err(message) => {
-                self.inner.lock().await.status = McpStatus::Error {
+                *self.inner.lock().await = ListenerState::Error {
+                    token: None,
                     message: message.clone(),
                 };
                 Err(message)
@@ -261,7 +289,7 @@ pub async fn retry_mcp(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_mcp_status(state: tauri::State<'_, McpLifecycle>) -> Result<McpStatus, String> {
-    Ok(state.inner.lock().await.status.clone())
+    Ok(state.inner.lock().await.status())
 }
 
 #[tauri::command]
@@ -286,8 +314,8 @@ pub async fn get_mcp_token(state: tauri::State<'_, McpLifecycle>) -> Result<Stri
         .inner
         .lock()
         .await
-        .token
-        .clone()
+        .token()
+        .map(str::to_owned)
         .ok_or_else(|| "MCP token is unavailable".into())
 }
 
@@ -351,7 +379,10 @@ mod tests {
                 .await;
             let worker_tools = desktop_tools(app.handle().clone()).unwrap();
             let worker_token = token.clone();
-            let caller = state.inner.lock().await.listener.as_ref().unwrap().caller();
+            let caller = match &*state.inner.lock().await {
+                ListenerState::Running { listener, .. } => listener.caller(),
+                _ => panic!("expected running listener"),
+            };
             let work = tokio::spawn(async move {
                 let body = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"inspect_schema","arguments":{"connectionId":"saved"}}}).to_string();
                 let request = http::Request::post("/mcp")
@@ -429,7 +460,7 @@ mod tests {
             })
             .await;
         assert!(matches!(
-            state.inner.lock().await.status,
+            state.inner.lock().await.status(),
             McpStatus::Error { .. }
         ));
         drop(conflict);
@@ -444,7 +475,7 @@ mod tests {
                         .map_err(|error| error.to_string())
                 })
                 .await;
-            assert_eq!(state.inner.lock().await.status, McpStatus::Running);
+            assert_eq!(state.inner.lock().await.status(), McpStatus::Running);
             assert!(!state.prepare(true).await);
             state.stop().await.unwrap().shutdown().await.unwrap();
             assert!(state.stop().await.is_none());
@@ -472,13 +503,13 @@ mod tests {
             .await;
         let token = state
             .replace_with(|| async {
-                assert!(state.inner.lock().await.listener.is_none());
+                assert_eq!(state.inner.lock().await.status(), McpStatus::Stopped);
                 Ok("new".into())
             })
             .await
             .unwrap();
         assert_eq!(token, "new");
-        assert_eq!(state.inner.lock().await.status, McpStatus::Stopped);
+        assert_eq!(state.inner.lock().await.status(), McpStatus::Stopped);
         assert!(state.prepare(true).await);
         state
             .start_with(Ok(token), |token| async {
@@ -487,18 +518,17 @@ mod tests {
                     .map_err(|error| error.to_string())
             })
             .await;
-        assert_eq!(state.inner.lock().await.status, McpStatus::Running);
+        assert_eq!(state.inner.lock().await.status(), McpStatus::Running);
         assert!(state
             .replace_with(|| async {
-                assert!(state.inner.lock().await.listener.is_none());
+                assert_eq!(state.inner.lock().await.status(), McpStatus::Stopped);
                 Err("Keychain write failed".into())
             })
             .await
             .is_err());
         let inner = state.inner.lock().await;
-        assert!(inner.listener.is_none());
-        assert!(inner.token.is_none());
-        assert!(matches!(inner.status, McpStatus::Error { .. }));
+        assert!(inner.token().is_none());
+        assert!(matches!(inner.status(), McpStatus::Error { .. }));
     }
 
     #[tokio::test]
@@ -508,15 +538,15 @@ mod tests {
             .start_with(Ok("secret".into()), |_| async { Ok(42) })
             .await;
         let inner = state.inner.lock().await;
-        assert_eq!(inner.status, McpStatus::Running);
-        assert_eq!(inner.token.as_deref(), Some("secret"));
-        assert!(!serde_json::to_string(&inner.status)
+        assert_eq!(inner.status(), McpStatus::Running);
+        assert_eq!(inner.token(), Some("secret"));
+        assert!(!serde_json::to_string(&inner.status())
             .unwrap()
             .contains("secret"));
         drop(inner);
         assert_eq!(state.stop().await, Some(42));
         assert_eq!(state.stop().await, None);
-        assert!(state.inner.lock().await.token.is_none());
+        assert!(state.inner.lock().await.token().is_none());
     }
 
     #[tokio::test]
@@ -535,10 +565,12 @@ mod tests {
                 })
                 .await;
             assert!(matches!(
-                state.inner.lock().await.status,
+                state.inner.lock().await.status(),
                 McpStatus::Error { .. }
             ));
+            assert_eq!(state.inner.lock().await.token().is_none(), token_error);
             assert_eq!(state.stop().await, None);
+            assert!(state.inner.lock().await.token().is_none());
         }
     }
 
@@ -549,7 +581,7 @@ mod tests {
         state
             .start_with(Ok("secret".into()), |_| async { panic!("must not bind") })
             .await;
-        assert_eq!(state.inner.lock().await.status, McpStatus::Stopped);
+        assert_eq!(state.inner.lock().await.status(), McpStatus::Stopped);
     }
 
     #[tokio::test]
@@ -566,6 +598,6 @@ mod tests {
             assert_eq!(state.stop().await, Some(42));
         };
         tokio::join!(start, stop);
-        assert_eq!(state.inner.lock().await.status, McpStatus::Stopped);
+        assert_eq!(state.inner.lock().await.status(), McpStatus::Stopped);
     }
 }
