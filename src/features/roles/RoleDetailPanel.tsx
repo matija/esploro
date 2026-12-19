@@ -1,4 +1,4 @@
-import { Activity, useEffect, useState, useMemo } from "react";
+import { Activity, useCallback, useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useDraftSession } from "../../lib/useDraftSession";
 import {
@@ -14,7 +14,15 @@ import { useToast } from "../../components/Toast";
 import { cn } from "../../lib/utils";
 import { rolesApi } from "./api";
 import { ApplyResultSummary } from "./ApplyResultSummary";
-import { remainingChanges, SCHEMA_PRIVILEGES, TABLE_PRIVILEGES } from "./privileges";
+import { PrivilegeRow } from "./PrivilegeRow";
+import {
+  pendingByRow,
+  remainingChanges,
+  roleGrantKey,
+  SCHEMA_PRIVILEGES,
+  TABLE_PRIVILEGES,
+  togglePrivilege,
+} from "./privileges";
 import type {
   AlterRoleRequest,
   MembershipOp,
@@ -31,10 +39,6 @@ const BOOL_ATTRS: { key: keyof AlterRoleRequest; label: string }[] = [
   { key: "bypassRls", label: "Bypass RLS" },
   { key: "inherit", label: "Inherit" },
 ];
-
-function privilegeOpKey(op: Omit<PrivilegeOp, "op">) {
-  return JSON.stringify([op.objectType, op.schema, op.name, op.privilege]);
-}
 
 interface Props {
   tab: Tab;
@@ -687,49 +691,10 @@ function PrivilegesTab({
   useEffect(() => onDirty(pendingOps.size > 0), [pendingOps.size, onDirty]);
   const [expandedSchemas, setExpandedSchemas] = useState<Set<string>>(new Set());
 
-  function hasPrivilege(objectType: "table" | "schema", schema: string, name: string, priv: string): boolean {
-    const key = privilegeOpKey({ objectType, schema, name, privilege: priv });
-    const pending = pendingOps.get(key);
-    if (pending) return pending.op === "grant";
-
-    if (objectType === "table") {
-      const grant = privsData?.tableGrants.find(
-        (g) => g.schema === schema && g.table === name,
-      );
-      return grant?.privileges.includes(priv) ?? false;
-    } else {
-      const grant = privsData?.schemaGrants.find((g) => g.schema === schema);
-      return grant?.privileges.includes(priv) ?? false;
-    }
-  }
-
-  function togglePrivilege(objectType: "table" | "schema", schema: string, name: string, priv: string) {
-    const current = hasPrivilege(objectType, schema, name, priv);
-    const op: PrivilegeOp = {
-      op: current ? "revoke" : "grant",
-      objectType,
-      schema,
-      name,
-      privilege: priv,
-    };
-    const key = privilegeOpKey(op);
-
-    // Check if this is a no-op (reverting to server state)
-    const serverHas =
-      objectType === "table"
-        ? privsData?.tableGrants.find((g) => g.schema === schema && g.table === name)?.privileges.includes(priv) ?? false
-        : privsData?.schemaGrants.find((g) => g.schema === schema)?.privileges.includes(priv) ?? false;
-
-    setPendingOps((prev) => {
-      const next = new Map(prev);
-      if (serverHas === !current) {
-        next.delete(key);
-      } else {
-        next.set(key, op);
-      }
-      return next;
-    });
-  }
+  const pending = useMemo(() => pendingByRow(pendingOps), [pendingOps]);
+  const handleToggle = useCallback((op: PrivilegeOp, serverHas: boolean) => {
+    setPendingOps((prev) => togglePrivilege(prev, op, serverHas));
+  }, []);
 
   async function handleApply() {
     const ops = Array.from(pendingOps.values());
@@ -752,10 +717,10 @@ function PrivilegesTab({
 
   // Group tables by schema — must be called before any conditional returns
   const tablesBySchema = useMemo(() => {
-    const map = new Map<string, string[]>();
+    const map = new Map<string, typeof tableGrants>();
     for (const g of privsData?.tableGrants ?? []) {
       if (!map.has(g.schema)) map.set(g.schema, []);
-      map.get(g.schema)!.push(g.table);
+      map.get(g.schema)!.push(g);
     }
     return map;
   }, [privsData?.tableGrants]);
@@ -801,30 +766,15 @@ function PrivilegesTab({
               </thead>
               <tbody>
                 {schemaGrants.map((g) => (
-                  <tr key={g.schema} className="border-b border-separator/40 hover:bg-hover">
-                    <td className="py-1.5 pr-3 text-label font-mono">{g.schema}</td>
-                    {SCHEMA_PRIVILEGES.map((priv) => {
-                      const checked = hasPrivilege("schema", g.schema, g.schema, priv);
-                      const pending = pendingOps.has(privilegeOpKey({ objectType: "schema", schema: g.schema, name: g.schema, privilege: priv }));
-                      return (
-                        <td key={priv} className="text-center py-1.5 px-2">
-                          <button
-                            type="button"
-                            aria-label={`${priv} on schema ${g.schema}`}
-                            aria-pressed={checked}
-                            onClick={() => togglePrivilege("schema", g.schema, g.schema, priv)}
-                            className={cn(
-                              "transition-colors",
-                              checked ? "text-accent" : "text-tertiary/40",
-                              pending && "ring-1 ring-warning rounded",
-                            )}
-                          >
-                            {checked ? <CheckSquare size={14} /> : <Square size={14} />}
-                          </button>
-                        </td>
-                      );
-                    })}
-                  </tr>
+                  <PrivilegeRow
+                    key={g.schema}
+                    objectType="schema"
+                    schema={g.schema}
+                    name={g.schema}
+                    privileges={g.privileges}
+                    pending={pending.get(roleGrantKey("schema", g.schema, g.schema))}
+                    onToggle={handleToggle}
+                  />
                 ))}
               </tbody>
             </table>
@@ -867,31 +817,16 @@ function PrivilegesTab({
                   </tr>
                 </thead>
                 <tbody>
-                  {tables.map((table) => (
-                    <tr key={table} className="border-b border-separator/40 hover:bg-hover">
-                      <td className="py-1.5 pr-3 text-label font-mono">{table}</td>
-                      {TABLE_PRIVILEGES.map((priv) => {
-                        const checked = hasPrivilege("table", schema, table, priv);
-                        const pending = pendingOps.has(privilegeOpKey({ objectType: "table", schema, name: table, privilege: priv }));
-                        return (
-                          <td key={priv} className="text-center py-1.5 px-1">
-                            <button
-                              type="button"
-                              aria-label={`${priv} on table ${schema}.${table}`}
-                              aria-pressed={checked}
-                              onClick={() => togglePrivilege("table", schema, table, priv)}
-                              className={cn(
-                                "transition-colors",
-                                checked ? "text-accent" : "text-tertiary/40",
-                                pending && "ring-1 ring-warning rounded",
-                              )}
-                            >
-                              {checked ? <CheckSquare size={13} /> : <Square size={13} />}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
+                  {tables.map(({ table, privileges }) => (
+                    <PrivilegeRow
+                      key={table}
+                      objectType="table"
+                      schema={schema}
+                      name={table}
+                      privileges={privileges}
+                      pending={pending.get(roleGrantKey("table", schema, table))}
+                      onToggle={handleToggle}
+                    />
                   ))}
                 </tbody>
               </table>

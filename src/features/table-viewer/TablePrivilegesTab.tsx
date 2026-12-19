@@ -1,16 +1,18 @@
-import { useEffect, useState, useMemo } from "react";
+import { useCallback, useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, CheckSquare, Square, User } from "lucide-react";
+import { Plus, User } from "lucide-react";
 import { useToast } from "../../components/Toast";
 import { rolesApi } from "../roles/api";
 import type { TablePrivilegeOp } from "../roles/types";
-import { cn } from "../../lib/utils";
 import { ApplyResultSummary } from "../roles/ApplyResultSummary";
-import { remainingChanges, TABLE_PRIVILEGES } from "../roles/privileges";
-
-function tablePrivOpKey(grantee: string, priv: string) {
-  return `${grantee}:${priv}`;
-}
+import { PrivilegeRow } from "../roles/PrivilegeRow";
+import {
+  granteePrivileges,
+  pendingByRow,
+  remainingChanges,
+  togglePrivilege,
+  TABLE_PRIVILEGES,
+} from "../roles/privileges";
 
 export function TablePrivilegesTab({
   onDirty,
@@ -51,40 +53,18 @@ export function TablePrivilegesTab({
   const [showAddGrantee, setShowAddGrantee] = useState(false);
   const [addGranteeSearch, setAddGranteeSearch] = useState("");
 
-  const serverGrantees = useMemo(() => granteesData ?? [], [granteesData]);
-
-  const allGrantees = useMemo(() => {
-    const serverSet = new Set(serverGrantees.map((g) => g.grantee));
-    return [
-      ...serverGrantees.map((g) => g.grantee),
-      ...addedGrantees.filter((g) => !serverSet.has(g)),
-    ].sort();
-  }, [serverGrantees, addedGrantees]);
-
-  function hasPrivilege(grantee: string, priv: string): boolean {
-    const pending = pendingOps.get(tablePrivOpKey(grantee, priv));
-    if (pending) return pending.op === "grant";
-    return serverGrantees.find((g) => g.grantee === grantee)?.privileges.includes(priv) ?? false;
-  }
-
-  function togglePrivilege(grantee: string, priv: string) {
-    const current = hasPrivilege(grantee, priv);
-    const serverHas =
-      serverGrantees.find((g) => g.grantee === grantee)?.privileges.includes(priv) ?? false;
-    const key = tablePrivOpKey(grantee, priv);
-    setPendingOps((prev) => {
-      const next = new Map(prev);
-      if (current === serverHas) {
-        next.set(key, { op: current ? "revoke" : "grant", grantee, privilege: priv });
-      } else {
-        next.delete(key);
-      }
-      return next;
-    });
-  }
+  const grants = useMemo(
+    () => granteePrivileges(granteesData ?? [], addedGrantees),
+    [granteesData, addedGrantees],
+  );
+  const allGrantees = useMemo(() => [...grants.keys()].sort(), [grants]);
+  const pending = useMemo(() => pendingByRow(pendingOps), [pendingOps]);
+  const handleToggle = useCallback((op: TablePrivilegeOp, serverHas: boolean) => {
+    setPendingOps((prev) => togglePrivilege(prev, op, serverHas));
+  }, []);
 
   function addGrantee(grantee: string) {
-    if (!allGrantees.includes(grantee)) {
+    if (!grants.has(grantee)) {
       setAddedGrantees((prev) => [...prev, grantee]);
     }
     setShowAddGrantee(false);
@@ -111,13 +91,13 @@ export function TablePrivilegesTab({
   }
 
   const availableGrantees = useMemo(() => {
-    const current = new Set(allGrantees);
+    if (!showAddGrantee) return [];
     return (allRolesData ?? []).filter(
       (r) =>
-        !current.has(r.name) &&
+        !grants.has(r.name) &&
         (!addGranteeSearch || r.name.toLowerCase().includes(addGranteeSearch.toLowerCase())),
     );
-  }, [allRolesData, allGrantees, addGranteeSearch]);
+  }, [showAddGrantee, allRolesData, grants, addGranteeSearch]);
 
   if (granteesLoading) {
     return <div className="p-5 text-[13px] text-tertiary">Loading privileges…</div>;
@@ -203,35 +183,14 @@ export function TablePrivilegesTab({
             </thead>
             <tbody>
               {allGrantees.map((grantee) => (
-                <tr key={grantee} className="border-b border-separator/40 hover:bg-hover">
-                  <td className="py-1.5 pr-4">
-                    <div className="flex items-center gap-1.5">
-                      <User size={11} className="text-tertiary shrink-0" />
-                      <span className="text-label font-mono">{grantee}</span>
-                    </div>
-                  </td>
-                  {TABLE_PRIVILEGES.map((priv) => {
-                    const checked = hasPrivilege(grantee, priv);
-                    const pending = pendingOps.has(tablePrivOpKey(grantee, priv));
-                    return (
-                      <td key={priv} className="text-center py-1.5 px-1">
-                        <button
-                          type="button"
-                          aria-label={`${priv} for ${grantee}`}
-                          aria-pressed={checked}
-                          onClick={() => togglePrivilege(grantee, priv)}
-                          className={cn(
-                            "transition-colors",
-                            checked ? "text-accent" : "text-tertiary/40",
-                            pending && "ring-1 ring-warning rounded",
-                          )}
-                        >
-                          {checked ? <CheckSquare size={14} /> : <Square size={14} />}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
+                <PrivilegeRow
+                  key={grantee}
+                  objectType="table"
+                  grantee={grantee}
+                  privileges={grants.get(grantee)!}
+                  pending={pending.get(grantee)}
+                  onToggle={handleToggle}
+                />
               ))}
             </tbody>
           </table>

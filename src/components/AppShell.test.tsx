@@ -514,15 +514,79 @@ describe("privilege drafts", () => {
     expect(fakeCommands.listSchemaPrivileges.mock.calls.map(([id]) => id)).toEqual([SESSION_ID, "replacement"]);
   });
 
-  it("keeps role changes through navigation and removes a reverted attribute", async () => {
-    fakeCommands.listRoles.mockResolvedValue([{
-      name: "reader", isSuperuser: false, inherit: true, createRole: false,
-      createDb: false, canLogin: false, replication: false, bypassRls: false,
-      connLimit: -1, validUntil: null,
-    }]);
+  const role = {
+    isSuperuser: false, inherit: true, createRole: false, createDb: false,
+    canLogin: false, replication: false, bypassRls: false, connLimit: -1, validUntil: null,
+  };
+
+  it("merges a new schema grantee with refreshed server privileges", async () => {
+    fakeCommands.listRoles.mockResolvedValue([{ ...role, name: "writer" }]);
+    fakeCommands.listSchemaPrivileges
+      .mockResolvedValueOnce({ owner: "postgres", grantees: [] })
+      .mockResolvedValue({
+        owner: "postgres", grantees: [{ grantee: "writer", privileges: ["USAGE"] }],
+      });
+    fakeCommands.manageSchemaPrivileges.mockResolvedValueOnce([
+      { sql: "GRANT USAGE", error: null },
+      { sql: "GRANT CREATE", error: "permission denied" },
+    ]);
+    useAppStore.getState().addTab({
+      type: "schema", title: "public", schemaContext: { schema: "public", database: "app", connectionId: PROFILE.id },
+    });
+    const user = renderShell();
+    await user.click(await screen.findByRole("button", { name: "Add grantee" }));
+    await user.click(await screen.findByRole("button", { name: "writer" }));
+    await user.click(screen.getByLabelText("USAGE for writer"));
+    await user.click(screen.getByLabelText("CREATE for writer"));
+    await user.click(screen.getByRole("button", { name: "Apply (2 changes)" }));
+    await user.click(await screen.findByRole("button", { name: "Close" }));
+    await screen.findByRole("button", { name: "Apply (1 change)" });
+    expect(screen.getByLabelText("CREATE for writer").getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.getByLabelText("USAGE for writer").getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByLabelText("CREATE for writer").getAttribute("aria-pressed")).toBe("false");
+  });
+
+  function openReaderRole() {
+    fakeCommands.listRoles.mockResolvedValue([{ ...role, name: "reader" }]);
     useAppStore.getState().addTab({
       type: "role", title: "reader", roleContext: { roleName: "reader", connectionId: PROFILE.id },
     });
+  }
+
+  it("keeps grants distinct across schemas and applies edits in click order", async () => {
+    openReaderRole();
+    fakeCommands.listRolePrivileges.mockResolvedValue({
+      schemaGrants: [{ schema: "public", privileges: ["USAGE"] }],
+      tableGrants: [
+        { schema: "public", table: "users", privileges: ["SELECT"] },
+        { schema: "archive", table: "users", privileges: ["SELECT"] },
+      ],
+    });
+    const user = renderShell();
+    await user.click(await screen.findByRole("button", { name: "Privileges" }));
+    await user.click(await screen.findByRole("button", { name: "public (1 table)" }));
+    await user.click(screen.getByRole("button", { name: "archive (1 table)" }));
+    const select = screen.getByLabelText("SELECT on table public.users");
+    await user.click(select);
+    expect(select.getAttribute("aria-pressed")).toBe("false");
+    expect(screen.getByLabelText("SELECT on table archive.users").getAttribute("aria-pressed")).toBe("true");
+    await user.click(select);
+    expect(screen.queryByText("Discard")).toBeNull();
+
+    await user.click(screen.getByLabelText("INSERT on table archive.users"));
+    await user.click(screen.getByLabelText("USAGE on schema public"));
+    await user.click(select);
+    await user.click(screen.getByRole("button", { name: "Apply (3 changes)" }));
+    expect(fakeCommands.manageRolePrivileges).toHaveBeenCalledWith(SESSION_ID, "reader", [
+      { op: "grant", objectType: "table", schema: "archive", name: "users", privilege: "INSERT" },
+      { op: "revoke", objectType: "schema", schema: "public", name: "public", privilege: "USAGE" },
+      { op: "revoke", objectType: "table", schema: "public", name: "users", privilege: "SELECT" },
+    ]);
+  });
+
+  it("keeps role changes through navigation and removes a reverted attribute", async () => {
+    openReaderRole();
     const user = renderShell();
     await user.click(await screen.findByRole("button", { name: "Login" }));
     await user.click(screen.getByRole("button", { name: "Members" }));

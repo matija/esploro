@@ -1,18 +1,20 @@
-import { useEffect, useReducer } from "react";
+import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDraftSession } from "../../lib/useDraftSession";
-import { CheckSquare, Square, Layers, User, Plus } from "lucide-react";
+import { Layers, User, Plus } from "lucide-react";
 import { useAppStore, type Tab } from "../../store";
 import { useToast } from "../../components/Toast";
-import { cn } from "../../lib/utils";
 import { rolesApi } from "../roles/api";
 import type { SchemaPrivilegeOp } from "../roles/types";
 import { ApplyResultSummary } from "../roles/ApplyResultSummary";
-import { remainingChanges, SCHEMA_PRIVILEGES } from "../roles/privileges";
-
-function schemaPrivOpKey(grantee: string, privilege: string): string {
-  return `${grantee}:${privilege}`;
-}
+import { PrivilegeRow } from "../roles/PrivilegeRow";
+import {
+  granteePrivileges,
+  pendingByRow,
+  remainingChanges,
+  togglePrivilege,
+  SCHEMA_PRIVILEGES,
+} from "../roles/privileges";
 
 type PrivsState = {
   pendingOps: Map<string, SchemaPrivilegeOp>;
@@ -24,7 +26,7 @@ type PrivsState = {
 };
 
 type PrivsAction =
-  | { type: "TOGGLE"; key: string; serverHas: boolean; current: boolean; grantee: string; priv: string }
+  | { type: "TOGGLE"; op: SchemaPrivilegeOp; serverHas: boolean }
   | { type: "ADD_GRANTEE"; name: string }
   | { type: "TOGGLE_PICKER" }
   | { type: "SET_SEARCH"; value: string }
@@ -36,19 +38,8 @@ type PrivsAction =
 
 function privsReducer(state: PrivsState, action: PrivsAction): PrivsState {
   switch (action.type) {
-    case "TOGGLE": {
-      const next = new Map(state.pendingOps);
-      if (action.serverHas === !action.current) {
-        next.delete(action.key);
-      } else {
-        next.set(action.key, {
-          op: action.current ? "revoke" : "grant",
-          grantee: action.grantee,
-          privilege: action.priv,
-        });
-      }
-      return { ...state, pendingOps: next };
-    }
+    case "TOGGLE":
+      return { ...state, pendingOps: togglePrivilege(state.pendingOps, action.op, action.serverHas) };
     case "ADD_GRANTEE":
       return {
         ...state,
@@ -116,20 +107,14 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
   });
   const { pendingOps, addedGrantees, applying, applyResults, showRolePicker, roleSearch } = state;
 
-  function hasPrivilege(grantee: string, priv: string): boolean {
-    const key = schemaPrivOpKey(grantee, priv);
-    const pending = pendingOps.get(key);
-    if (pending) return pending.op === "grant";
-    return infoData?.grantees.find((g) => g.grantee === grantee)?.privileges.includes(priv) ?? false;
-  }
-
-  function togglePrivilege(grantee: string, priv: string) {
-    const current = hasPrivilege(grantee, priv);
-    const key = schemaPrivOpKey(grantee, priv);
-    const serverHas = infoData?.grantees.find((g) => g.grantee === grantee)?.privileges.includes(priv) ?? false;
-
-    dispatch({ type: "TOGGLE", key, serverHas, current, grantee, priv });
-  }
+  const grants = useMemo(
+    () => granteePrivileges(infoData?.grantees ?? [], addedGrantees),
+    [infoData?.grantees, addedGrantees],
+  );
+  const pending = useMemo(() => pendingByRow(pendingOps), [pendingOps]);
+  const handleToggle = useCallback((op: SchemaPrivilegeOp, serverHas: boolean) => {
+    dispatch({ type: "TOGGLE", op, serverHas });
+  }, []);
 
   async function handleApply() {
     const ops = Array.from(pendingOps.values());
@@ -163,12 +148,11 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
     );
   }
 
-  const existingGrantees = infoData?.grantees.map((g) => g.grantee) ?? [];
-  const allGrantees = [...existingGrantees, ...addedGrantees.filter((g) => !existingGrantees.includes(g))];
-
-  const availableRoles = (allRolesData ?? []).filter(
-    (r) => !allGrantees.includes(r.name) && r.name.toLowerCase().includes(roleSearch.toLowerCase()),
-  );
+  const availableRoles = showRolePicker
+    ? (allRolesData ?? []).filter(
+        (r) => !grants.has(r.name) && r.name.toLowerCase().includes(roleSearch.toLowerCase()),
+      )
+    : [];
 
   const isDirty = pendingOps.size > 0;
 
@@ -230,7 +214,7 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
           </div>
         )}
 
-        {allGrantees.length === 0 ? (
+        {grants.size === 0 ? (
           <div className="text-[13px] text-tertiary">No privileges granted on this schema.</div>
         ) : (
           <table className="w-full text-[12px]">
@@ -243,31 +227,15 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
               </tr>
             </thead>
             <tbody>
-              {allGrantees.map((grantee) => (
-                <tr key={grantee} className="border-b border-separator/40 hover:bg-hover">
-                  <td className="py-1.5 pr-3 text-label font-mono">{grantee}</td>
-                  {SCHEMA_PRIVILEGES.map((priv) => {
-                    const checked = hasPrivilege(grantee, priv);
-                    const pending = pendingOps.has(schemaPrivOpKey(grantee, priv));
-                    return (
-                      <td key={priv} className="text-center py-1.5 px-2">
-                        <button
-                          type="button"
-                          aria-label={`${priv} for ${grantee}`}
-                          aria-pressed={checked}
-                          onClick={() => togglePrivilege(grantee, priv)}
-                          className={cn(
-                            "transition-colors",
-                            checked ? "text-accent" : "text-tertiary/40",
-                            pending && "ring-1 ring-warning rounded",
-                          )}
-                        >
-                          {checked ? <CheckSquare size={13} /> : <Square size={13} />}
-                        </button>
-                      </td>
-                    );
-                  })}
-                </tr>
+              {[...grants].map(([grantee, privileges]) => (
+                <PrivilegeRow
+                  key={grantee}
+                  objectType="schema"
+                  grantee={grantee}
+                  privileges={privileges}
+                  pending={pending.get(grantee)}
+                  onToggle={handleToggle}
+                />
               ))}
             </tbody>
           </table>
