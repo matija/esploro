@@ -25,6 +25,16 @@ describe("CellRenderer", () => {
   // These exercise the exact comparator passed to React.memo(), which is what
   // actually decides whether CellRenderer bails out of re-rendering.
   describe("cellRendererPropsAreEqual (the React.memo comparator)", () => {
+    it("skips serialization when a JSON cell is reused", () => {
+      const read = vi.fn(() => "visible");
+      const cell: CellValue = { t: "json", v: { get name() { return read(); } } };
+
+      expect(cellRendererPropsAreEqual({ cell }, { cell })).toBe(true);
+      expect(read).not.toHaveBeenCalled();
+      expect(cellRendererPropsAreEqual({ cell }, { cell: { t: "json", v: { name: "visible" } } })).toBe(true);
+      expect(cellRendererPropsAreEqual({ cell }, { cell: { t: "json", v: { name: "changed" } } })).toBe(false);
+    });
+
     it("treats a new but value-equal cell object, with the same isEnum, as unchanged", () => {
       const prev = { cell: { t: "text", v: "hello" } as CellValue, isEnum: false };
       const next = { cell: { t: "text", v: "hello" } as CellValue, isEnum: false };

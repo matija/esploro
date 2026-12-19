@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -50,7 +51,10 @@ vi.mock("../query-editor/MiniSqlEditor", async () => ({
   MiniSqlEditor: (await import("../../test/fakeMiniSqlEditor")).fakeMiniSqlEditor(),
 }));
 
-vi.mock("@tanstack/react-virtual", () => import("../../test/fakeVirtualizer"));
+vi.mock("@tanstack/react-virtual", async () => {
+  const fake = await import("../../test/fakeVirtualizer");
+  return { useVirtualizer: vi.fn(fake.useVirtualizer) };
+});
 
 // ─── Fixture ─────────────────────────────────────────────────────────────────
 
@@ -246,6 +250,26 @@ beforeEach(() => {
 // ─── Cell editing ────────────────────────────────────────────────────────────
 
 describe("cell editing", () => {
+  it.each([
+    { row: 0, label: "Edit cell value" },
+    { row: 1, label: "Edit new row cell value" },
+  ])("keeps typing local to $label and commits on blur after Tab", async ({ row, label }) => {
+    const user = await renderTableViewer();
+    if (row === 1) await duplicateRowViaMenu(user, 0);
+    await user.dblClick(cell(row, 1));
+    await user.keyboard("42{Tab}");
+    const input = within(cell(row, 2)).getByLabelText(label);
+    expect(document.activeElement).toBe(input);
+    expect(cell(row, 1).textContent).toBe("42");
+
+    vi.mocked(useVirtualizer).mockClear();
+    fireEvent.input(input, { target: { value: "edited@example.com" } });
+    expect(useVirtualizer).not.toHaveBeenCalled();
+    await user.click(cell(row, 3));
+    expect(screen.queryByLabelText(label)).toBeNull();
+    expect(cell(row, 2).textContent).toBe("edited@example.com");
+  });
+
   it("opens an editor seeded with the cell's current value on double-click", async () => {
     const user = await renderTableViewer();
 
@@ -256,6 +280,24 @@ describe("cell editing", () => {
     expect(within(cell(0, 2)).getByLabelText("Edit cell value")).toBe(input);
     expect(screen.getAllByLabelText("Edit cell value")).toHaveLength(1);
     expect(cell(1, 2).textContent).toBe("user2@example.com");
+  });
+
+  it.each([0, 1])("reopens the staged JSON value in row %i", async (row) => {
+    queryTableData.mockImplementation(async (session, request) => {
+      const page = await serveFixturePage(session, request);
+      page.columns = [...COLUMNS, { ...COLUMNS[1], name: "payload", dataType: "jsonb" }];
+      for (const cells of page.rows) cells.push({ t: "json", v: { count: 1 } });
+      return page;
+    });
+    const user = await renderTableViewer();
+    if (row === 1) await duplicateRowViaMenu(user, 0);
+    await user.dblClick(cell(row, 4));
+    const input = await screen.findByLabelText<HTMLTextAreaElement>("JSON array editor");
+    expect(input.value).toBe('{"count":1}');
+    fireEvent.change(input, { target: { value: '{"count":2}' } });
+    await user.click(screen.getByRole("button", { name: "OK" }));
+    await user.dblClick(cell(row, 4));
+    expect((await screen.findByLabelText<HTMLTextAreaElement>("JSON array editor")).value).toBe('{"count":2}');
   });
 
   it("commits the draft on Enter and stages it as a pending change", async () => {

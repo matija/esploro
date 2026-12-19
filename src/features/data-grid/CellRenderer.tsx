@@ -3,6 +3,7 @@ import { type CellValue, getEnumBadgeClass } from "../table-viewer/types";
 import { cn } from "../../lib/utils";
 
 function cellValuesEqual(a: CellValue, b: CellValue): boolean {
+  if (a === b) return true;
   if (a.t !== b.t) return false;
   if (a.t === "truncated" && b.t === "truncated") {
     return (

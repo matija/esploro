@@ -1,4 +1,5 @@
 import {
+  type RefObject,
   useState,
   useEffect,
   useMemo,
@@ -81,6 +82,45 @@ const SLOW_QUERY_NOTICE_MS = 1000;
 // into `rows`) or an unsaved draft row rendered right after its source row.
 type DisplayRow = { kind: "data"; rowIdx: number } | { kind: "draft"; draftId: string };
 
+type Advance = "next" | "prev" | "none";
+
+function InlineCellEditor({ label, draft, onCommit, onCancel }: {
+  label: string;
+  draft: RefObject<string>;
+  onCommit: (advance: Advance) => void;
+  onCancel: () => void;
+}) {
+  const finished = useRef(false);
+  const initialize = useCallback((input: HTMLInputElement | null) => {
+    if (!input) return;
+    input.value = draft.current;
+    input.focus();
+    input.select();
+  }, [draft]);
+
+  return (
+    <input
+      aria-label={label}
+      ref={initialize}
+      type="text"
+      onChange={(event) => { draft.current = event.currentTarget.value; }}
+      onDoubleClick={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key !== "Escape" && event.key !== "Enter" && event.key !== "Tab") return;
+        event.preventDefault();
+        finished.current = true;
+        if (event.key === "Escape") onCancel();
+        else if (event.key === "Tab") onCommit(event.shiftKey ? "prev" : "next");
+        else onCommit("none");
+      }}
+      onBlur={() => {
+        if (!finished.current) onCommit("none");
+      }}
+      className="w-full bg-transparent text-xs text-label outline-none font-mono"
+    />
+  );
+}
+
 // ─── TableViewerTab ───────────────────────────────────────────────────────────
 
 export function TableViewerTab({ tab }: { tab: Tab }) {
@@ -122,11 +162,10 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   // rowIndex → colIndex → new value (null = SQL NULL)
   const [pendingEdits, setPendingEdits] = useState<Map<number, Map<number, string | null>>>(new Map());
   const [editingCell, setEditingCell] = useState<{ row: number; col: number } | null>(null);
-  const [editDraft, setEditDraft] = useState<string>("");
-  const [jsonEditorCell, setJsonEditorCell] = useState<{ row: number; col: number } | null>(null);
+  const editDraft = useRef("");
+  const [jsonEditorCell, setJsonEditorCell] = useState<{ row: number; col: number; initialValue: string } | null>(null);
   const jsonEditorAnchorRef = useRef<Element | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const editInputRef = useRef<HTMLInputElement>(null);
 
   // draftId → { sourceRowIdx, values }, for rows duplicated from an existing row
   // but not yet saved. Rendered immediately after their source row.
@@ -469,18 +508,9 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   // value to diff against) ────────────────────────────────────────────────
   const [selectedDraftCell, setSelectedDraftCell] = useState<{ draftId: string; col: number } | null>(null);
   const [draftEditingCell, setDraftEditingCell] = useState<{ draftId: string; col: number } | null>(null);
-  const [draftEditDraft, setDraftEditDraft] = useState<string>("");
-  const [draftJsonEditorCell, setDraftJsonEditorCell] = useState<{ draftId: string; col: number } | null>(null);
+  const newRowDraft = useRef("");
+  const [draftJsonEditorCell, setDraftJsonEditorCell] = useState<{ draftId: string; col: number; initialValue: string } | null>(null);
   const draftJsonEditorAnchorRef = useRef<Element | null>(null);
-  const draftEditInputRef = useRef<HTMLInputElement>(null);
-  const skipNextDraftBlurRef = useRef(false);
-
-  useEffect(() => {
-    if (draftEditingCell && draftEditInputRef.current) {
-      draftEditInputRef.current.focus();
-      draftEditInputRef.current.select();
-    }
-  }, [draftEditingCell]);
 
   const commitDraftCellValue = useCallback((draftId: string, colIdx: number, value: string) => {
     const normalised: CellValue = value.toLowerCase() === "null" ? { t: "null" } : { t: "text", v: value };
@@ -508,21 +538,14 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       setSelectedCell(null);
       if (kind === "json" || kind === "array") {
         draftJsonEditorAnchorRef.current = anchorEl ?? null;
-        setDraftJsonEditorCell({ draftId, col: colIdx });
-        setDraftEditDraft(initial);
+        setDraftJsonEditorCell({ draftId, col: colIdx, initialValue: initial });
       } else {
-        setDraftEditDraft(initial);
+        newRowDraft.current = initial;
         setDraftEditingCell({ draftId, col: colIdx });
       }
     },
     [columns, getColKind, draftRows],
   );
-
-  const cancelDraftEdit = useCallback(() => {
-    setDraftEditingCell(null);
-    setDraftEditDraft("");
-    setDraftJsonEditorCell(null);
-  }, []);
 
   // ── Edit lifecycle ─────────────────────────────────────────────────────────
 
@@ -544,32 +567,12 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     setSelectedCell({ row: rowIdx, col: colIdx });
     if (kind === "json" || kind === "array") {
       jsonEditorAnchorRef.current = anchorEl ?? null;
-      setJsonEditorCell({ row: rowIdx, col: colIdx });
-      setEditDraft(initial);
+      setJsonEditorCell({ row: rowIdx, col: colIdx, initialValue: initial });
     } else {
-      setEditDraft(initial);
+      editDraft.current = initial;
       setEditingCell({ row: rowIdx, col: colIdx });
     }
   }, [columns, rows, getColKind, pendingEdits]);
-
-  const cancelEdit = useCallback(() => {
-    setEditingCell(null);
-    setEditDraft("");
-    setJsonEditorCell(null);
-  }, []);
-
-  // Set to true by Tab/Shift+Tab handlers so the input's blur (fired when the
-  // input unmounts as we move to a new cell) doesn't re-commit and clobber the
-  // next-cell state.
-  const skipNextBlurRef = useRef(false);
-
-  // Focus the input when entering edit mode
-  useEffect(() => {
-    if (editingCell && editInputRef.current) {
-      editInputRef.current.focus();
-      editInputRef.current.select();
-    }
-  }, [editingCell]);
 
   const findNextEditableCol = useCallback(
     (fromCol: number, dir: 1 | -1): number | null => {
@@ -590,26 +593,16 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
 
   // Commit the current draft and optionally move to a different cell.
   const commitAndAdvance = useCallback(
-    (advance: "next" | "prev" | "none") => {
+    (advance: Advance) => {
       if (!editingCell) return;
       const { row: rowIdx, col: colIdx } = editingCell;
       const original = rows[rowIdx]?.[colIdx] ?? { t: "null" as const };
-      commitEditDraft(rowIdx, colIdx, editDraft, original);
-      if (advance === "none") {
-        setEditingCell(null);
-        setEditDraft("");
-        return;
-      }
-      const next = findNextEditableCol(colIdx, advance === "next" ? 1 : -1);
+      commitEditDraft(rowIdx, colIdx, editDraft.current, original);
+      const next = advance === "none" ? null : findNextEditableCol(colIdx, advance === "next" ? 1 : -1);
       if (next === null) {
         setEditingCell(null);
-        setEditDraft("");
         return;
       }
-      // The unmount of the current input fires a blur with a stale closure that
-      // would otherwise call commitAndAdvance("none") and clear editingCell.
-      skipNextBlurRef.current = true;
-      // Prefill the next cell's draft synchronously so React batches the updates.
       const nextRow = rows[rowIdx];
       const pending = pendingEdits.get(rowIdx)?.get(next);
       const initial: string =
@@ -618,38 +611,30 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
             ? "NULL"
             : pending
           : (cellToString(nextRow?.[next] ?? { t: "null" }) ?? "NULL");
-      setEditDraft(initial);
+      editDraft.current = initial;
       setEditingCell({ row: rowIdx, col: next });
       setSelectedCell({ row: rowIdx, col: next });
     },
-    [editingCell, editDraft, rows, commitEditDraft, findNextEditableCol, pendingEdits],
+    [editingCell, rows, commitEditDraft, findNextEditableCol, pendingEdits],
   );
 
   // Commit the current draft-row cell edit and optionally move to a different cell.
   const commitDraftAndAdvance = useCallback(
-    (advance: "next" | "prev" | "none") => {
+    (advance: Advance) => {
       if (!draftEditingCell) return;
       const { draftId, col: colIdx } = draftEditingCell;
-      commitDraftCellValue(draftId, colIdx, draftEditDraft);
-      if (advance === "none") {
-        setDraftEditingCell(null);
-        setDraftEditDraft("");
-        return;
-      }
-      const next = findNextEditableCol(colIdx, advance === "next" ? 1 : -1);
+      commitDraftCellValue(draftId, colIdx, newRowDraft.current);
+      const next = advance === "none" ? null : findNextEditableCol(colIdx, advance === "next" ? 1 : -1);
       if (next === null) {
         setDraftEditingCell(null);
-        setDraftEditDraft("");
         return;
       }
-      skipNextDraftBlurRef.current = true;
       const draft = draftRows.get(draftId);
-      const initial = cellToString(draft?.values[next] ?? { t: "null" }) ?? "NULL";
-      setDraftEditDraft(initial);
+      newRowDraft.current = cellToString(draft?.values[next] ?? { t: "null" }) ?? "NULL";
       setDraftEditingCell({ draftId, col: next });
       setSelectedDraftCell({ draftId, col: next });
     },
-    [draftEditingCell, draftEditDraft, commitDraftCellValue, findNextEditableCol, draftRows],
+    [draftEditingCell, commitDraftCellValue, findNextEditableCol, draftRows],
   );
 
   // ── Save handler ───────────────────────────────────────────────────────────
@@ -730,7 +715,6 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
         const n = totalPendingChanges;
         setPendingEdits(new Map());
         setEditingCell(null);
-        setEditDraft("");
         toast(`Saved ${n} change${n === 1 ? "" : "s"}`, "success");
       }
 
@@ -1841,32 +1825,11 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                                 }}
                               >
                                 {isEditing ? (
-                                  <input
-                                    aria-label="Edit new row cell value"
-                                    ref={draftEditInputRef}
-                                    type="text"
-                                    value={draftEditDraft}
-                                    onChange={(e) => setDraftEditDraft(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === "Escape") {
-                                        e.preventDefault();
-                                        cancelDraftEdit();
-                                      } else if (e.key === "Enter") {
-                                        e.preventDefault();
-                                        commitDraftAndAdvance("none");
-                                      } else if (e.key === "Tab") {
-                                        e.preventDefault();
-                                        commitDraftAndAdvance(e.shiftKey ? "prev" : "next");
-                                      }
-                                    }}
-                                    onBlur={() => {
-                                      if (skipNextDraftBlurRef.current) {
-                                        skipNextDraftBlurRef.current = false;
-                                        return;
-                                      }
-                                      commitDraftAndAdvance("none");
-                                    }}
-                                    className="w-full bg-transparent text-xs text-label outline-none font-mono"
+                                  <InlineCellEditor
+                                    label="Edit new row cell value"
+                                    draft={newRowDraft}
+                                    onCommit={commitDraftAndAdvance}
+                                    onCancel={() => setDraftEditingCell(null)}
                                   />
                                 ) : (
                                   <CellRenderer
@@ -1997,36 +1960,11 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
                               }}
                             >
                               {isEditing ? (
-                                <input
-                                  aria-label="Edit cell value"
-                                  ref={editInputRef}
-                                  type="text"
-                                  value={editDraft}
-                                  onChange={(e) => setEditDraft(e.target.value)}
-                                  onKeyDown={(e) => {
-                                    if (e.key === "Escape") {
-                                      e.preventDefault();
-                                      cancelEdit();
-                                    } else if (e.key === "Enter") {
-                                      e.preventDefault();
-                                      commitAndAdvance("none");
-                                    } else if (e.key === "Tab") {
-                                      e.preventDefault();
-                                      commitAndAdvance(e.shiftKey ? "prev" : "next");
-                                    }
-                                  }}
-                                  onBlur={() => {
-                                    // Tab handoff: the just-unmounting input fires blur, but
-                                    // the next-cell edit is already set up — don't clobber it.
-                                    if (skipNextBlurRef.current) {
-                                      skipNextBlurRef.current = false;
-                                      return;
-                                    }
-                                    // Otherwise, commit on blur so clicking another cell
-                                    // or button persists what the user typed.
-                                    commitAndAdvance("none");
-                                  }}
-                                  className="w-full bg-transparent text-xs text-label outline-none font-mono"
+                                <InlineCellEditor
+                                  label="Edit cell value"
+                                  draft={editDraft}
+                                  onCommit={commitAndAdvance}
+                                  onCancel={() => setEditingCell(null)}
                                 />
                               ) : (
                                 <CellRenderer
@@ -2174,17 +2112,13 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
           <JsonArrayEditor
             kind={kind}
             anchorEl={jsonEditorAnchorRef.current}
-            initialValue={editDraft}
+            initialValue={jsonEditorCell.initialValue}
             onCommit={(value) => {
               const original = rows[jsonEditorCell.row]?.[jsonEditorCell.col] ?? { t: "null" as const };
               commitEditDraft(jsonEditorCell.row, jsonEditorCell.col, value, original);
               setJsonEditorCell(null);
-              setEditDraft("");
             }}
-            onCancel={() => {
-              setJsonEditorCell(null);
-              setEditDraft("");
-            }}
+            onCancel={() => setJsonEditorCell(null)}
           />
         );
       })()}
@@ -2199,16 +2133,12 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
           <JsonArrayEditor
             kind={kind}
             anchorEl={draftJsonEditorAnchorRef.current}
-            initialValue={draftEditDraft}
+            initialValue={draftJsonEditorCell.initialValue}
             onCommit={(value) => {
               commitDraftCellValue(draftJsonEditorCell.draftId, draftJsonEditorCell.col, value);
               setDraftJsonEditorCell(null);
-              setDraftEditDraft("");
             }}
-            onCancel={() => {
-              setDraftJsonEditorCell(null);
-              setDraftEditDraft("");
-            }}
+            onCancel={() => setDraftJsonEditorCell(null)}
           />
         );
       })()}
