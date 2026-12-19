@@ -33,12 +33,13 @@ esploro/
 │   │   ├── connections/        # Connection management
 │   │   ├── table-viewer/       # Table data browser
 │   │   ├── query-editor/       # SQL editor + results
-│   │   └── schema-browser/     # Object explorer
+│   │   └── schema/             # Object explorer
 │   ├── store/                  # Zustand store
 │   └── main.tsx                # React Query setup, entry point
 └── src-tauri/
     ├── src/
     │   ├── lib.rs              # AppState, session map, command registration
+    │   ├── mcp/                # MCP policy, transports, tools and history
     │   └── commands/
     │       ├── connections.rs  # Connect / disconnect / pool lifecycle
     │       ├── schema.rs       # DB introspection
@@ -77,119 +78,41 @@ recording why the split would be premature.
 
 ---
 
-## Request Lifecycle
+## Request lifecycle
 
-```
-User action (React)
-  → invoke("command_name", payload)   [Tauri IPC, JSON serialization]
-  → Rust command handler
-      → Acquire pool connection from session map
-      → Execute SQL via tokio-postgres / mysql_async
-      → Collect all rows into Vec<Vec<Option<String>>>
-      → Serialize to JSON
-  → Return to frontend as Promise
-  → TanStack Query caches result (30s stale time)
-  → Virtualized grid renders visible rows only
-```
+The [state machine inventory](docs/state-machines.md) maps user actions, background work and agent requests to their owners. A profile ID identifies a saved target. A Session ID identifies one live opening of that target.
 
----
+Desktop requests go through feature APIs, the generated Tauri bindings and Rust command handlers. Database commands resolve a Session and borrow a connection from its pool. The webview receives serialized results over IPC. TanStack Query owns reusable reads. A Query editor owns the result of its own SQL run.
 
-## Session & Connection Pool Model
+MCP runs in the desktop app over HTTP or in a separate process over stdio. Both use the same tool authorization and execution limits. See the [MCP reference](src-tauri/src/mcp/README.md) for the policy, transports, error contract and cancellation behavior.
 
-`AppState` holds a `Mutex<HashMap<session_id, SessionInfo>>` where each `SessionInfo` wraps an `Arc<Pool>` — either a `deadpool_postgres::Pool` or a `mysql_async::Pool`.
+## Sessions and pools
 
-One pool per active session. Pools are created on `connect` (after verifying with `SELECT 1`), dropped on `disconnect`. Passwords are stored in the macOS Keychain via the `keyring` crate.
+The desktop store maps profile IDs to live Session IDs. Opening and closing are serialized per profile in `src/lib/sessionRetry.ts`. Work requires an active Session. A missing Session can trigger one recovery attempt if the mapping is still current.
 
----
+Rust keeps Session metadata and driver pools in `AppState`. The default pool limit is four connections per Session. Profiles can override it. Disconnect removes the Session from the registry and invalidates its schema cache. Local MCP processes own separate pools.
 
-## Query Execution
+## Table viewer
 
-### Table viewer (`query_table`)
+`useTablePage` keys reads by Session and page request, including predicates, sort, page and page size. The optional count has a separate 60-second freshness window and can be reused across pages. Editing pins the source page while changes are pending.
 
-1. Fetch column metadata from `information_schema.columns`
-2. Fetch primary keys from `pg_index`
-3. Build parameterized `WHERE` + `ORDER BY` clause from frontend filters
-4. Run data query (`SELECT … LIMIT {page_size} OFFSET {page * page_size}`) and `COUNT(*)` concurrently via `tokio::join!`
-5. All columns cast to text (`::text` for PG, `CAST … AS CHAR` for MySQL)
-6. Return `Vec<Vec<Option<String>>>` wrapped in `TableQueryResult`
+The drivers fetch a page plus a probe row using LIMIT and OFFSET. Rust returns typed cells, clips large values at 256 KiB and uses a 32 MiB page payload budget. These limits apply to table output. The driver can still allocate more memory while fetching. Deep offsets and exact counts can be expensive.
 
-Default page size: 200. User-configurable up to 10,000.
+## Query editor
 
-### SQL editor (`execute_sql`)
+`useQueryRun` manages one pending run per tab. Rust splits the input on semicolons and executes sequentially through the selected driver. The splitter does not parse quoted semicolons. Each result includes timing and any statement error. Execution stops at the first error.
 
-1. Split input on `;`, execute each statement sequentially via `client.simple_query()`
-2. Collect all rows into memory
-3. Stop on first error, return error position and PG error code
-4. Return `Vec<QueryResult>` — one entry per statement
+Results are buffered before IPC transfer. The table page limits do not bound ad hoc SQL results. Both grids virtualize visible rows and columns. Hidden query tabs keep their document and results in memory until replaced or closed.
 
----
-
-## Frontend State
-
-**Zustand** manages tabs, active sessions, connection profiles, schema tree expansion, and UI preferences. Only `sidebarWidth`, `theme`, `expandedNodes`, and `recentObjects` persist to localStorage.
-
-**TanStack Query** keys table queries on `[sessionId, schema, table, filters, sort, page]` with a 30-second stale time and one retry.
-
-**Virtualization**: both the table viewer and query editor results use `useVirtualizer` (overscan 10) — only visible rows are in the DOM regardless of result set size.
-
----
-
-## Data Persistence
+## Data persistence
 
 | Data | Storage |
-|---|---|
-| Connection profiles | `{appDataDir}/connections.json` |
-| Passwords | macOS Keychain |
-| Saved queries | `{appDataDir}/saved_queries.json` |
-| UI preferences | Tauri app data + localStorage |
-
----
-
-## Performance & Scaling Issues
-
-### Critical
-
-**1. All query results loaded into memory on the Rust side before IPC transfer.**
-There is no streaming. `Vec<Vec<Option<String>>>` is built fully in the Rust handler, then JSON-serialized and transferred in one IPC call. For large queries (e.g. `SELECT *` with no filter on a fat table) this can exhaust memory and block the UI. The page size cap of 10,000 rows partially mitigates this, but one row of 100 wide-text columns is still a large blob.
-
-**2. `COUNT(*)` is run on every page change.**
-The table viewer fires a full `COUNT(*)` query alongside every paginated data fetch. On large tables (tens of millions of rows) without an index on the filter column, this blocks a connection and can take seconds. There's no caching of the count across pages, and no way to skip it.
-
-**3. `execute_sql` uses `simple_query` (text protocol), not the extended/binary protocol.**
-`simple_query` sends everything as text and disables server-side prepared statements. For repeated queries this is slower and means the backend can't cache query plans. Fine for an ad-hoc editor, but worth knowing.
-
-**4. Pool size is not configured — defaults vary and are invisible to the user.**
-`deadpool-postgres` defaults to 16 connections. `mysql_async` defaults are undocumented (~5–10). For a desktop client this is almost always too many for the server's `max_connections` limit, especially if the user connects to the same host multiple times. There is no way to tune this in settings.
-
-### Moderate
-
-**5. All columns are cast to strings (`::text` / `CAST AS CHAR`).**
-This loses type information before it reaches the frontend. The frontend has no way to distinguish `integer 0` from `string "0"`, which breaks correct NULL vs empty string rendering, numeric sorting, and future cell-editing. Re-parsing the string back to a type on the frontend is fragile (especially for dates, intervals, JSON, arrays).
-
-**6. Schema introspection queries run on every expand, with no in-process cache.**
-`list_objects` and `list_columns` hit `information_schema` tables on every tree node open. `information_schema` views are notoriously slow on large databases (thousands of tables). TanStack Query's 30-second cache helps within a session, but there is no persistent or configurable cache.
-
-**7. `OFFSET`-based pagination degrades on large tables.**
-`LIMIT n OFFSET m` forces the database to scan and discard the first `m` rows. At page 500 with page size 200 this is `OFFSET 100000` — a full sequential scan up to that point even with an index. Keyset pagination (WHERE id > last_seen_id) would be faster for deep pages, but is harder to implement generically.
-
-**8. Saved query file I/O is synchronous.**
-`saved_queries.rs` reads and writes `saved_queries.json` with blocking (non-async) file I/O inside async Tauri command handlers. On a slow disk or a large file this blocks the Tokio thread.
-
-### Minor
-
-**9. React Query stale time of 30 seconds can show stale table data.**
-If another session or external tool modifies the table, the user may see old data for up to 30 seconds without manually refreshing.
-
-**10. `expandedNodes` and `recentObjects` accumulate in localStorage without pruning.**
-These grow unbounded as the user browses more objects. No eviction policy.
-
----
-
-## What Works Well
-
-- Virtualized grids: DOM size stays constant regardless of result set size.
-- `tokio::join!` for concurrent metadata + data fetch on table open.
-- Keychain-backed password storage — no plaintext credentials on disk.
-- Session-scoped pools that are properly dropped on disconnect.
-- SQL error positions surfaced from PG wire protocol.
-- Multi-statement execution with per-statement timing.
+| --- | --- |
+| Connection profiles | `connections.json` in app data |
+| Database passwords, commercial license and HTTP token | macOS Keychain |
+| Saved queries | `saved_queries.json` in app data |
+| UI preferences | `prefs.json` in app data and a local bootstrap cache |
+| Sidebar width, theme, expanded nodes and Recent objects | Zustand persistence in localStorage |
+| Column widths and query result height | localStorage |
+| MCP policy and activity | `mcp_policy.json` and `mcp_activity.json` in app data |
+| Open tabs, unsaved edits and active Session IDs | In memory for the running app |
