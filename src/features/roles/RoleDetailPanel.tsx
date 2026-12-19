@@ -1,6 +1,6 @@
 import { Activity, useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useShallow } from "zustand/react/shallow";
+import { useDraftSession } from "../../lib/useDraftSession";
 import {
   CheckSquare,
   Square,
@@ -311,10 +311,12 @@ function MembersTab({
   const { data: membersData, refetch: refetchMembers } = useQuery({
     queryKey: ["role-members", sessionId, roleName],
     queryFn: () => rolesApi.listRoleMembers(sessionId, roleName),
+    enabled: !!sessionId,
   });
   const { data: allRolesData } = useQuery({
     queryKey: ["roles", sessionId],
     queryFn: () => rolesApi.listRoles(sessionId),
+    enabled: !!sessionId,
     staleTime: 5 * 60 * 1000,
   });
 
@@ -674,6 +676,7 @@ function PrivilegesTab({
   } = useQuery({
     queryKey: ["role-privileges", sessionId, roleName],
     queryFn: () => rolesApi.listRolePrivileges(sessionId, roleName),
+    enabled: !!sessionId,
   });
 
   const [pendingOps, setPendingOps] = useState<Map<string, PrivilegeOp>>(new Map());
@@ -933,21 +936,18 @@ function PrivilegesTab({
 // ── RoleDetailPanel ────────────────────────────────────────────────────────────
 
 export function RoleDetailPanel({ tab }: Props) {
-  const { activeSessions } = useAppStore(
-    useShallow((state) => ({ activeSessions: state.activeSessions })),
-  );
   const queryClient = useQueryClient();
 
   const ctx = tab.roleContext;
   const roleName = ctx?.roleName ?? "";
   const connectionId = ctx?.connectionId ?? "";
-  const sessionId = activeSessions[connectionId] ?? "";
 
   const [activeTab, setActiveTab] = useState<PanelTab>("attributes");
   const [attributesDirty, setAttributesDirty] = useState(false);
   const [membersDirty, setMembersDirty] = useState(false);
   const [privilegesDirty, setPrivilegesDirty] = useState(false);
   const dirty = attributesDirty || membersDirty || privilegesDirty;
+  const { sessionId, message: sessionMessage } = useDraftSession(connectionId, dirty);
   useEffect(() => useAppStore.getState().setTabDirty(tab.id, dirty), [tab.id, dirty]);
 
   const { data: rolesData, isLoading: roleLoading } = useQuery({
@@ -957,10 +957,15 @@ export function RoleDetailPanel({ tab }: Props) {
     staleTime: 60_000,
   });
 
-  const role = useMemo(
+  const currentRole = useMemo(
     () => rolesData?.find((r) => r.name === roleName),
     [rolesData, roleName],
   );
+
+  const [draftRole, setDraftRole] = useState<RoleSummary | null>(null);
+  if (dirty && !draftRole && currentRole) setDraftRole(currentRole);
+  if (!dirty && draftRole) setDraftRole(null);
+  const role = currentRole ?? draftRole;
 
   function handleRefresh() {
     void queryClient.invalidateQueries({ queryKey: ["roles", sessionId] });
@@ -970,29 +975,8 @@ export function RoleDetailPanel({ tab }: Props) {
 
   if (!ctx) return null;
 
-  if (!sessionId) {
-    return (
-      <div className="flex items-center justify-center h-full text-[13px] text-tertiary">
-        No active session for this connection.
-      </div>
-    );
-  }
-
-  if (roleLoading) {
-    return (
-      <div className="flex items-center justify-center h-full text-[13px] text-tertiary">
-        Loading role…
-      </div>
-    );
-  }
-
-  if (!role) {
-    return (
-      <div className="flex items-center justify-center h-full text-[13px] text-tertiary">
-        Role <span className="mx-1 font-mono text-label">{roleName}</span> not found.
-      </div>
-    );
-  }
+  const roleMessage = roleLoading ? "Loading role…" : `Role ${roleName} not found.`;
+  const message = sessionMessage ?? (currentRole ? null : roleMessage);
 
   const tabClass = (t: PanelTab) =>
     cn(
@@ -1002,7 +986,7 @@ export function RoleDetailPanel({ tab }: Props) {
         : "text-secondary hover:text-label hover:bg-hover",
     );
 
-  return (
+  const panel = role && (
     <div className="flex flex-col h-full overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-3 border-b border-separator shrink-0">
@@ -1065,5 +1049,12 @@ export function RoleDetailPanel({ tab }: Props) {
         )}
       </div>
     </div>
+  );
+
+  return (
+    <>
+      {message && <div role="status" className="flex items-center justify-center h-full text-[13px] text-tertiary">{message}</div>}
+      <Activity mode={message ? "hidden" : "visible"}>{panel}</Activity>
+    </>
   );
 }

@@ -1,6 +1,6 @@
 import { useEffect, useReducer } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useShallow } from "zustand/react/shallow";
+import { useDraftSession } from "../../lib/useDraftSession";
 import { CheckSquare, Square, Layers, User, Plus } from "lucide-react";
 import { useAppStore, type Tab } from "../../store";
 import { useToast } from "../../components/Toast";
@@ -13,8 +13,6 @@ import { remainingChanges, SCHEMA_PRIVILEGES } from "../roles/privileges";
 function schemaPrivOpKey(grantee: string, privilege: string): string {
   return `${grantee}:${privilege}`;
 }
-
-// ── Schema Privileges Tab ──────────────────────────────────────────────────────
 
 type PrivsState = {
   pendingOps: Map<string, SchemaPrivilegeOp>;
@@ -82,15 +80,10 @@ function privsReducer(state: PrivsState, action: PrivsAction): PrivsState {
   }
 }
 
-function SchemaPrivilegesTab({
-  tabId,
-  schemaName,
-  sessionId,
-}: {
-  tabId: string;
-  schemaName: string;
-  sessionId: string;
-}) {
+export function SchemaDetailPanel({ tab }: { tab: Tab }) {
+  const tabId = tab.id;
+  const schemaName = tab.schemaContext?.schema ?? "";
+  const { sessionId, message } = useDraftSession(tab.schemaContext?.connectionId ?? null, !!tab.isDirty);
   const { toast } = useToast();
 
   const {
@@ -102,11 +95,14 @@ function SchemaPrivilegesTab({
   } = useQuery({
     queryKey: ["schema-privileges", sessionId, schemaName],
     queryFn: () => rolesApi.listSchemaPrivileges(sessionId, schemaName),
+    enabled: !!sessionId,
+    staleTime: 30_000,
   });
 
   const { data: allRolesData } = useQuery({
     queryKey: ["roles", sessionId],
     queryFn: () => rolesApi.listRoles(sessionId),
+    enabled: !!sessionId,
     staleTime: 60_000,
   });
 
@@ -152,6 +148,10 @@ function SchemaPrivilegesTab({
 
   useEffect(() => useAppStore.getState().setTabDirty(tabId, pendingOps.size > 0), [tabId, pendingOps.size]);
 
+  if (!tab.schemaContext) return null;
+  if (message) {
+    return <div role="status" className="flex items-center justify-center h-full text-[13px] text-tertiary">{message}</div>;
+  }
   if (infoLoading) {
     return <div className="p-5 text-[13px] text-tertiary">Loading privileges…</div>;
   }
@@ -174,6 +174,18 @@ function SchemaPrivilegesTab({
 
   return (
     <div inert={applying} className="flex flex-col h-full overflow-hidden">
+      <div className="flex items-center gap-3 px-4 py-3 border-b border-separator shrink-0">
+        <div className="flex items-center justify-center w-7 h-7 rounded-full bg-accent/10">
+          <Layers size={14} className="text-accent" />
+        </div>
+        <div className="min-w-0">
+          <div className="text-[14px] font-semibold text-label truncate">{schemaName}</div>
+          <div className="text-[12px] text-tertiary">
+            {infoData ? `owner: ${infoData.owner}` : "schema"}
+          </div>
+        </div>
+      </div>
+
       <div className="flex-1 overflow-y-auto p-4">
         <div className="flex items-center justify-between mb-3">
           <span className="text-[11px] uppercase tracking-wide text-tertiary font-medium">Grantees</span>
@@ -285,58 +297,6 @@ function SchemaPrivilegesTab({
       {applyResults && (
         <ApplyResultSummary results={applyResults} onClose={() => dispatch({ type: "CLOSE_RESULTS" })} />
       )}
-    </div>
-  );
-}
-
-// ── SchemaDetailPanel ──────────────────────────────────────────────────────────
-
-export function SchemaDetailPanel({ tab }: { tab: Tab }) {
-  const { activeSessions } = useAppStore(
-    useShallow((state) => ({ activeSessions: state.activeSessions })),
-  );
-
-  const ctx = tab.schemaContext;
-  const schemaName = ctx?.schema ?? "";
-  const connectionId = ctx?.connectionId ?? "";
-  const sessionId = activeSessions[connectionId] ?? "";
-
-  const { data: schemaOwner } = useQuery({
-    queryKey: ["schema-privileges", sessionId, schemaName],
-    queryFn: () => rolesApi.listSchemaPrivileges(sessionId, schemaName),
-    enabled: !!sessionId && !!ctx,
-    staleTime: 30_000,
-  });
-
-  if (!ctx) return null;
-
-  if (!sessionId) {
-    return (
-      <div className="flex items-center justify-center h-full text-[13px] text-tertiary">
-        No active session for this connection.
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex flex-col h-full overflow-hidden">
-      {/* Header */}
-      <div className="flex items-center gap-3 px-4 py-3 border-b border-separator shrink-0">
-        <div className="flex items-center justify-center w-7 h-7 rounded-full bg-accent/10">
-          <Layers size={14} className="text-accent" />
-        </div>
-        <div className="min-w-0">
-          <div className="text-[14px] font-semibold text-label truncate">{schemaName}</div>
-          <div className="text-[12px] text-tertiary">
-            {schemaOwner ? `owner: ${schemaOwner.owner}` : "schema"}
-          </div>
-        </div>
-      </div>
-
-      {/* Privileges content */}
-      <div className="flex-1 overflow-hidden">
-        <SchemaPrivilegesTab tabId={tab.id} schemaName={schemaName} sessionId={sessionId} />
-      </div>
     </div>
   );
 }

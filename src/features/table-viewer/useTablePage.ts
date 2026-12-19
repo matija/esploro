@@ -8,13 +8,11 @@ import type { TableQueryRequest, TableQueryResult } from "./types";
 interface PageSnapshot {
   data: TableQueryResult;
   updatedAt: number;
-  profileVersion?: string;
 }
 
 export function useTablePage(
   connectionId: string | null,
   sessionId: string | undefined,
-  profileVersion: string | undefined,
   request: TableQueryRequest,
   showTotalCount: boolean,
   editing: boolean,
@@ -40,14 +38,13 @@ export function useTablePage(
 
   const [snapshot, setSnapshot] = useState<PageSnapshot | null>(null);
   if (editing && !snapshot && page.data) {
-    setSnapshot({ data: page.data, updatedAt: page.dataUpdatedAt, profileVersion });
+    setSnapshot({ data: page.data, updatedAt: page.dataUpdatedAt });
   }
   if (!editing && snapshot) setSnapshot(null);
 
   return {
     data: snapshot?.data ?? page.data,
     dataUpdatedAt: snapshot?.updatedAt ?? page.dataUpdatedAt,
-    profileChanged: !!snapshot && snapshot.profileVersion !== profileVersion,
     countData,
     error: snapshot ? null : page.error,
     isLoading: !snapshot && page.isLoading,

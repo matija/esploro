@@ -9,6 +9,7 @@ import {
   Suspense,
 } from "react";
 import { createPortal } from "react-dom";
+import { useDraftSession } from "../../lib/useDraftSession";
 import { useTablePage } from "./useTablePage";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { Loader2, Filter, Database, Table2, AlertCircle, RotateCw, ClipboardCopy, ClipboardCheck, Save, X, FileCode2, Play, Trash2 } from "lucide-react";
@@ -93,8 +94,6 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     gridRowDensity,
     showTotalCount,
     setLastAction,
-    profiles,
-    activeSessions,
     addTab,
   } = useAppStore(
     useShallow((state) => ({
@@ -106,8 +105,6 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       gridRowDensity: state.gridRowDensity,
       showTotalCount: state.showTotalCount,
       setLastAction: state.setLastAction,
-      profiles: state.profiles,
-      activeSessions: state.activeSessions,
       addTab: state.addTab,
     })),
   );
@@ -116,7 +113,6 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   const rowHeight = ROW_HEIGHT_BY_DENSITY[gridRowDensity];
   const isView = ctx?.isView ?? false;
   const connectionId = ctx?.connectionId ?? null;
-  const liveSessionId = connectionId ? activeSessions[connectionId] : undefined;
 
   const [privilegesDirty, setPrivilegesDirty] = useState(false);
   const [viewMode, setViewMode] = useState<"data" | "privileges">("data");
@@ -204,7 +200,10 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     [pendingEdits],
   );
 
-  const profile = profiles.find((p) => p.id === connectionId);
+  const editing = hasPendingEdits || !!editingCell || !!jsonEditorCell;
+  const { profile, profileChanged, sessionId: liveSessionId, message } = useDraftSession(
+    connectionId, editing || privilegesDirty,
+  );
   const connectionLabel = profile?.displayName;
   const driver = profile?.driver ?? "postgres";
 
@@ -311,8 +310,8 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     }, [] as ColumnFilter[]);
   }, [activeFilters]);
 
-  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt, countData, profileChanged } = useTablePage(
-    connectionId, liveSessionId, profile?.updatedAt, {
+  const { data, isLoading, isFetching, error, refetch, dataUpdatedAt, countData } = useTablePage(
+    connectionId, liveSessionId, {
       database: ctx?.database ?? "",
       schema: ctx?.schema ?? "",
       table: ctx?.table ?? "",
@@ -322,9 +321,9 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
       sortDirection: sortColumn ? sortDirection : null,
       page,
       pageSize: gridPageSize,
-    }, showTotalCount, hasPendingEdits || !!editingCell || !!jsonEditorCell,
+    }, showTotalCount, editing,
   );
-  const canWrite = !!liveSessionId && !profileChanged && !isSaving;
+  const canWrite = !!liveSessionId && !isSaving;
 
   // Surface a "still running" note once a data query outlives the threshold.
   // The timer restarts on every fetch, so a fast page never shows it.
@@ -1022,7 +1021,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
   const selectedCellRef = useRef(selectedCell);
   selectedCellRef.current = selectedCell;
   const dataRef = useRef(data);
-  dataRef.current = data;
+  dataRef.current = liveSessionId && viewMode === "data" ? data : undefined;
   const copyCellRef = useRef(copyCell);
   copyCellRef.current = copyCell;
   const handleSaveRef = useRef(handleSave);
@@ -1363,13 +1362,26 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
     );
   }
 
-  if (!liveSessionId || profileChanged) {
+  const privileges = (viewMode === "privileges" || privilegesDirty) && (
+    <Activity key="privileges" mode={liveSessionId && viewMode === "privileges" ? "visible" : "hidden"}>
+      <TablePrivilegesTab
+        onDirty={setPrivilegesDirty}
+        sessionId={liveSessionId}
+        schema={ctx.schema}
+        table={ctx.table}
+      />
+    </Activity>
+  );
+
+  if (!liveSessionId) {
+    const canDiscard = hasPendingEdits && !privilegesDirty;
+    const offline = connectionLabel ? `Connect to ${connectionLabel} to view this table.` : "Connection unavailable.";
+    const changed = canDiscard ? "The connection profile changed. Discard these edits before loading new rows." : message;
     return (
       <div className="flex flex-col items-center justify-center h-full gap-3 text-sm text-secondary">
-        <p role="status">{profileChanged
-          ? "The connection profile changed. Discard these edits before loading new rows."
-          : connectionLabel ? `Connect to ${connectionLabel} to view this table.` : "Connection unavailable."}</p>
-        {hasPendingEdits && (
+        {privileges}
+        <p role="status">{profileChanged ? changed : offline}</p>
+        {canDiscard && (
           <button type="button" className="text-accent" disabled={isSaving} onClick={async () => {
             if (await guardNavigation()) discardEdits();
           }}>Discard edits</button>
@@ -1505,17 +1517,7 @@ export function TableViewerTab({ tab }: { tab: Tab }) {
         </div>
       )}
 
-      {/* Privileges view */}
-      {(viewMode === "privileges" || privilegesDirty) && (
-        <Activity mode={viewMode === "privileges" ? "visible" : "hidden"}>
-          <TablePrivilegesTab
-            onDirty={setPrivilegesDirty}
-            sessionId={liveSessionId}
-            schema={ctx.schema}
-            table={ctx.table}
-          />
-        </Activity>
-      )}
+      {privileges}
 
       {/* Active filter chips */}
       {viewMode === "data" && (activeChips.length > 0 || appliedRawWhere) && (

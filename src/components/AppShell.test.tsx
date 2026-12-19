@@ -489,6 +489,31 @@ describe("the unsaved-edit guard", () => {
 });
 
 describe("privilege drafts", () => {
+  beforeEach(() => {
+    fakeCommands.listConnections.mockResolvedValue([PROFILE]);
+  });
+
+  it("preserves a schema grant on reconnect and blocks a changed profile", async () => {
+    fakeCommands.listSchemaPrivileges.mockResolvedValue({
+      owner: "postgres", grantees: [{ grantee: "reader", privileges: [] }],
+    });
+    useAppStore.getState().addTab({
+      type: "schema", title: "public", schemaContext: { schema: "public", database: "app", connectionId: PROFILE.id },
+    });
+    const user = renderShell();
+    await user.click(await screen.findByRole("button", { name: "USAGE for reader" }));
+    act(() => useAppStore.getState().disconnectSession(PROFILE.id));
+    await screen.findByText(/No active session/);
+    expect(screen.queryByRole("button", { name: "Apply (1 change)" })).toBeNull();
+    act(() => useAppStore.getState().connectSession(PROFILE.id, "replacement"));
+    await screen.findByRole("button", { name: "USAGE for reader", pressed: true });
+    act(() => useAppStore.getState().setProfiles([{ ...PROFILE, updatedAt: "changed" }]));
+    await screen.findByText(/profile changed/);
+    expect(screen.queryByRole("button", { name: "Apply (1 change)" })).toBeNull();
+    expect(fakeCommands.manageSchemaPrivileges).not.toHaveBeenCalled();
+    expect(fakeCommands.listSchemaPrivileges.mock.calls.map(([id]) => id)).toEqual([SESSION_ID, "replacement"]);
+  });
+
   it("keeps role changes through navigation and removes a reverted attribute", async () => {
     fakeCommands.listRoles.mockResolvedValue([{
       name: "reader", isSuperuser: false, inherit: true, createRole: false,
@@ -505,7 +530,10 @@ describe("privilege drafts", () => {
     expect(within(tab("reader")).getByLabelText("Unsaved changes")).toBeDefined();
     await user.click(tab("reader"));
     await user.click(screen.getByRole("button", { name: "Attributes" }));
-    const login = screen.getByRole("button", { name: "Login", pressed: true });
+    act(() => useAppStore.getState().disconnectSession(PROFILE.id));
+    await screen.findByText(/No active session/);
+    act(() => useAppStore.getState().connectSession(PROFILE.id, "replacement"));
+    const login = await screen.findByRole("button", { name: "Login", pressed: true });
     await user.click(login);
     expect(within(tab("reader")).queryByLabelText("Unsaved changes")).toBeNull();
     expect(fakeCommands.alterRole).not.toHaveBeenCalled();
@@ -527,7 +555,11 @@ describe("privilege drafts", () => {
     await user.click(tab("Welcome"));
     await user.click(tab("public.users"));
     await user.click(screen.getByRole("button", { name: "Privileges" }));
-    await user.click(screen.getByRole("button", { name: "Apply (2 changes)" }));
+    act(() => useAppStore.getState().disconnectSession(PROFILE.id));
+    await screen.findByText(/Connect to .* to view this table/);
+    act(() => useAppStore.getState().connectSession(PROFILE.id, "replacement"));
+    await user.click(await screen.findByRole("button", { name: "Apply (2 changes)" }));
+    expect(fakeCommands.manageTablePrivileges.mock.lastCall?.[0]).toBe("replacement");
     await screen.findByText("1 succeeded, 1 failed");
     await user.click(screen.getByRole("button", { name: "Close" }));
     await user.click(screen.getByRole("button", { name: "Apply (1 change)" }));
