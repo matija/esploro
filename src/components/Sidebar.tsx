@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Plus } from "lucide-react";
+import { useShallow } from "zustand/react/shallow";
 import { useAppStore } from "../store";
 import { SidebarSection } from "./SidebarSection";
 import { ConnectionForm } from "../features/connections/ConnectionForm";
@@ -11,16 +12,26 @@ import { SavedQueriesSection } from "../features/query-editor/SavedQueriesSectio
 import { RecentObjectsSection } from "../features/sidebar/RecentObjectsSection";
 import { cn } from "../lib/utils";
 
-export function Sidebar() {
+export const Sidebar = memo(function Sidebar() {
   const {
     sidebarWidth,
     setSidebarWidth,
     profiles,
-    recentObjects,
+    hasRecentObjects,
     setProfiles,
     pendingNewConnection,
     setPendingNewConnection,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((state) => ({
+      sidebarWidth: state.sidebarWidth,
+      setSidebarWidth: state.setSidebarWidth,
+      profiles: state.profiles,
+      hasRecentObjects: state.recentObjects.length > 0,
+      setProfiles: state.setProfiles,
+      pendingNewConnection: state.pendingNewConnection,
+      setPendingNewConnection: state.setPendingNewConnection,
+    })),
+  );
   const [isResizing, setIsResizing] = useState(false);
   const startXRef = useRef(0);
   const startWidthRef = useRef(0);
@@ -160,7 +171,7 @@ export function Sidebar() {
             <SavedQueriesSection />
           </SidebarSection>
 
-          {recentObjects.length > 0 && (
+          {hasRecentObjects && (
             <SidebarSection title="Recent">
               <RecentObjectsSection />
             </SidebarSection>
@@ -195,4 +206,4 @@ export function Sidebar() {
       />
     </>
   );
-}
+});

@@ -1,4 +1,4 @@
-import { useState, useCallback, useRef, useEffect } from "react";
+import { memo, useState, useRef, useEffect } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import { ChevronRight, FileText, Folder, MoreHorizontal, Trash2, Copy, Pencil, ExternalLink } from "lucide-react";
@@ -7,8 +7,25 @@ import { useAppStore } from "../../store";
 import { cn } from "../../lib/utils";
 import type { SavedQuery } from "./types";
 
-export function SavedQueriesSection() {
-  const { addTab, activeSessions, addRecentObject } = useAppStore();
+function openQuery({ id, name, sql }: SavedQuery) {
+  const { addTab, activeSessions, addRecentObject } = useAppStore.getState();
+  const sessionId = Object.values(activeSessions)[0];
+  addTab({
+    type: "query",
+    title: name,
+    sessionId,
+    queryContext: { sql, savedQueryId: id },
+  });
+  addRecentObject({
+    type: "query",
+    title: name,
+    savedQueryId: id,
+    sql,
+    sessionId,
+  });
+}
+
+export const SavedQueriesSection = memo(function SavedQueriesSection() {
   const qc = useQueryClient();
 
   const { data: queries = [] } = useQuery({
@@ -32,26 +49,6 @@ export function SavedQueriesSection() {
       savedQueriesApi.save({ name: `${name} (copy)`, sql, folder: folder ?? undefined }),
     onSuccess: () => qc.invalidateQueries({ queryKey: ["saved-queries"] }),
   });
-
-  const openQuery = useCallback(
-    (id: string, name: string, sql: string) => {
-      const sessionId = Object.values(activeSessions)[0];
-      addTab({
-        type: "query",
-        title: name,
-        sessionId,
-        queryContext: { sql, savedQueryId: id },
-      });
-      addRecentObject({
-        type: "query",
-        title: name,
-        savedQueryId: id,
-        sql,
-        sessionId,
-      });
-    },
-    [addTab, activeSessions, addRecentObject],
-  );
 
   // Group by folder
   const folders = new Map<string, SavedQuery[]>();
@@ -78,7 +75,6 @@ export function SavedQueriesSection() {
           key={folderName}
           name={folderName}
           items={items}
-          onOpen={openQuery}
           onDelete={(id) => deleteMutation.mutate(id)}
           onRename={(q, name) => renameMutation.mutate({ id: q.id, name, sql: q.sql, folder: q.folder })}
           onDuplicate={(q) => duplicateMutation.mutate({ name: q.name, sql: q.sql, folder: q.folder })}
@@ -88,7 +84,6 @@ export function SavedQueriesSection() {
         <QueryRow
           key={q.id}
           query={q}
-          onOpen={() => openQuery(q.id, q.name, q.sql)}
           onDelete={() => deleteMutation.mutate(q.id)}
           onRename={(name) => renameMutation.mutate({ id: q.id, name, sql: q.sql, folder: q.folder })}
           onDuplicate={() => duplicateMutation.mutate({ name: q.name, sql: q.sql, folder: q.folder })}
@@ -97,19 +92,17 @@ export function SavedQueriesSection() {
       ))}
     </div>
   );
-}
+});
 
 function FolderGroup({
   name,
   items,
-  onOpen,
   onDelete,
   onRename,
   onDuplicate,
 }: {
   name: string;
   items: SavedQuery[];
-  onOpen: (id: string, name: string, sql: string) => void;
   onDelete: (id: string) => void;
   onRename: (q: SavedQuery, name: string) => void;
   onDuplicate: (q: SavedQuery) => void;
@@ -142,7 +135,6 @@ function FolderGroup({
             <QueryRow
               key={q.id}
               query={q}
-              onOpen={() => onOpen(q.id, q.name, q.sql)}
               onDelete={() => onDelete(q.id)}
               onRename={(name) => onRename(q, name)}
               onDuplicate={() => onDuplicate(q)}
@@ -157,14 +149,12 @@ function FolderGroup({
 
 function QueryRow({
   query,
-  onOpen,
   onDelete,
   onRename,
   onDuplicate,
   depth,
 }: {
   query: SavedQuery;
-  onOpen: () => void;
   onDelete: () => void;
   onRename: (name: string) => void;
   onDuplicate: () => void;
@@ -209,12 +199,12 @@ function QueryRow({
         tabIndex={-1}
         className="group flex items-center gap-1.5 py-1 text-xs text-label hover:bg-hover transition-colors duration-[var(--motion-fast)] cursor-default select-none"
         style={{ paddingLeft: 12 + depth * 12, paddingRight: 8 }}
-        onDoubleClick={() => { if (!isRenaming) onOpen(); }}
-        onClick={() => { if (!isRenaming) onOpen(); }}
+        onDoubleClick={() => { if (!isRenaming) openQuery(query); }}
+        onClick={() => { if (!isRenaming) openQuery(query); }}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            if (!isRenaming) onOpen();
+            if (!isRenaming) openQuery(query);
           }
         }}
       >
@@ -257,7 +247,7 @@ function QueryRow({
           sideOffset={4}
         >
           <DropdownMenu.Item
-            onSelect={onOpen}
+            onSelect={() => openQuery(query)}
             className="flex items-center gap-2 px-3 py-1.5 text-xs text-label hover:bg-hover cursor-default outline-none"
           >
             <ExternalLink size={11} className="text-secondary" />

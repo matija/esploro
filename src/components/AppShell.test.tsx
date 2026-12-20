@@ -182,6 +182,8 @@ beforeEach(() => {
     activeTabId: WELCOME_TAB.id,
     profiles: [PROFILE],
     activeSessions: { "conn-1": SESSION_ID },
+    recentObjects: [],
+    sidebarWidth: 240,
     commandPaletteOpen: false,
     pendingNewConnection: false,
     gridPageSize: 50,
@@ -193,6 +195,41 @@ beforeEach(() => {
 // ─── Opening tabs ────────────────────────────────────────────────────────────
 
 describe("opening tabs", () => {
+  it("skips unchanged saved queries during tab updates and opens them with the current session", async () => {
+    const readName = vi.fn(() => "Daily report");
+    fakeCommands.listSavedQueries.mockResolvedValue([{
+      id: "report",
+      get name() { return readName(); },
+      folder: "Reports",
+      sql: "select 42",
+      createdAt: "",
+      updatedAt: "",
+    }]);
+    const user = renderShell();
+    const row = await screen.findByText("Daily report");
+    expect(readName).toHaveBeenCalled();
+    readName.mockClear();
+
+    await user.click(screen.getByTitle("New Query (⌘T)"));
+    const queryId = useAppStore.getState().activeTabId!;
+    act(() => useAppStore.getState().setTabLoading(queryId, true));
+    act(() => useAppStore.getState().setTabLoading(queryId, false));
+    act(() => useAppStore.getState().setSidebarWidth(260));
+    expect(readName).not.toHaveBeenCalled();
+
+    act(() => useAppStore.getState().disconnectSession(PROFILE.id));
+    act(() => useAppStore.getState().connectSession(PROFILE.id, "replacement"));
+    await user.click(row);
+    expect(useAppStore.getState().tabs.at(-1)).toMatchObject({
+      type: "query",
+      sessionId: "replacement",
+      queryContext: { sql: "select 42", savedQueryId: "report", connectionId: PROFILE.id },
+    });
+    expect(useAppStore.getState().recentObjects[0]).toMatchObject({
+      title: "Daily report", sessionId: "replacement", savedQueryId: "report",
+    });
+  });
+
   it("opens a query tab on ⌘T, bound to the live session", async () => {
     const user = renderShell();
 
