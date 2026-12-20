@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState, useMemo } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, User } from "lucide-react";
+import { Plus } from "lucide-react";
 import { useToast } from "../../components/Toast";
 import { rolesApi } from "../roles/api";
 import type { TablePrivilegeOp } from "../roles/types";
 import { ApplyResultSummary } from "../roles/ApplyResultSummary";
+import { RolePicker } from "../roles/RolePicker";
 import { PrivilegeRow } from "../roles/PrivilegeRow";
 import {
   granteePrivileges,
@@ -51,7 +52,6 @@ export function TablePrivilegesTab({
   const [applying, setApplying] = useState(false);
   const [applyResults, setApplyResults] = useState<{ sql: string; error: string | null }[] | null>(null);
   const [showAddGrantee, setShowAddGrantee] = useState(false);
-  const [addGranteeSearch, setAddGranteeSearch] = useState("");
 
   const grants = useMemo(
     () => granteePrivileges(granteesData ?? [], addedGrantees),
@@ -68,7 +68,6 @@ export function TablePrivilegesTab({
       setAddedGrantees((prev) => [...prev, grantee]);
     }
     setShowAddGrantee(false);
-    setAddGranteeSearch("");
   }
 
   const isDirty = pendingOps.size > 0;
@@ -89,15 +88,6 @@ export function TablePrivilegesTab({
       setApplying(false);
     }
   }
-
-  const availableGrantees = useMemo(() => {
-    if (!showAddGrantee) return [];
-    return (allRolesData ?? []).filter(
-      (r) =>
-        !grants.has(r.name) &&
-        (!addGranteeSearch || r.name.toLowerCase().includes(addGranteeSearch.toLowerCase())),
-    );
-  }, [showAddGrantee, allRolesData, grants, addGranteeSearch]);
 
   if (granteesLoading) {
     return <div className="p-5 text-[13px] text-tertiary">Loading privileges…</div>;
@@ -129,36 +119,15 @@ export function TablePrivilegesTab({
           </button>
         </div>
 
-        {/* Grantee picker */}
-        {showAddGrantee && (
-          <div className="mb-3 p-2 bg-control rounded border border-separator">
-            <input
-              aria-label="Search roles to add as grantee"
-              ref={(el) => { el?.focus(); }}
-              value={addGranteeSearch}
-              onChange={(e) => setAddGranteeSearch(e.target.value)}
-              placeholder="Search roles…"
-              className="w-full px-2 py-1 text-[12px] bg-transparent outline-none"
-            />
-            <div className="max-h-36 overflow-y-auto mt-1">
-              {availableGrantees.length === 0 ? (
-                <div className="px-2 py-1 text-[12px] text-tertiary">No roles available</div>
-              ) : (
-                availableGrantees.map((r) => (
-                  <button
-                    key={r.name}
-                    type="button"
-                    onClick={() => addGrantee(r.name)}
-                    className="flex w-full items-center gap-2 px-2 py-1 text-[12px] text-label rounded hover:bg-hover transition-colors"
-                  >
-                    <User size={11} className="text-tertiary" />
-                    {r.name}
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+        <RolePicker
+          open={showAddGrantee}
+          label="Search roles to add as grantee"
+          roles={allRolesData}
+          excluded={grants}
+          onSelect={addGrantee}
+          className="mb-3"
+          listClassName="max-h-36"
+        />
 
         {/* Privilege grid */}
         {allGrantees.length === 0 ? (

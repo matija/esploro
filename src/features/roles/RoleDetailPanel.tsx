@@ -14,6 +14,7 @@ import { useToast } from "../../components/Toast";
 import { cn } from "../../lib/utils";
 import { rolesApi } from "./api";
 import { ApplyResultSummary } from "./ApplyResultSummary";
+import { RolePicker } from "./RolePicker";
 import { PrivilegeRow } from "./PrivilegeRow";
 import {
   pendingByRow,
@@ -329,9 +330,7 @@ function MembersTab({
   const [applyResults, setApplyResults] = useState<
     { sql: string; error: string | null }[] | null
   >(null);
-  const [addMemberSearch, setAddMemberSearch] = useState("");
   const [showAddMember, setShowAddMember] = useState(false);
-  const [addMemberOfSearch, setAddMemberOfSearch] = useState("");
   const [showAddMemberOf, setShowAddMemberOf] = useState(false);
 
   const members = useMemo(() => {
@@ -373,7 +372,6 @@ function MembersTab({
       ).concat({ op: "grant", role: roleName, member }),
     );
     setShowAddMember(false);
-    setAddMemberSearch("");
   }
 
   function removeMember(member: string) {
@@ -406,7 +404,6 @@ function MembersTab({
       ).concat({ op: "grant", role: parentRole, member: roleName }),
     );
     setShowAddMemberOf(false);
-    setAddMemberOfSearch("");
   }
 
   function removeMemberOf(parentRole: string) {
@@ -451,26 +448,6 @@ function MembersTab({
     }
   }
 
-  const availableForMembers = useMemo(() => {
-    const current = new Set(members);
-    return (allRolesData ?? []).filter(
-      (r) =>
-        r.name !== roleName &&
-        !current.has(r.name) &&
-        (!addMemberSearch || r.name.toLowerCase().includes(addMemberSearch.toLowerCase())),
-    );
-  }, [allRolesData, members, roleName, addMemberSearch]);
-
-  const availableForMemberOf = useMemo(() => {
-    const current = new Set(memberOf);
-    return (allRolesData ?? []).filter(
-      (r) =>
-        r.name !== roleName &&
-        !current.has(r.name) &&
-        (!addMemberOfSearch || r.name.toLowerCase().includes(addMemberOfSearch.toLowerCase())),
-    );
-  }, [allRolesData, memberOf, roleName, addMemberOfSearch]);
-
   const isDirty = pendingOps.length > 0;
   useEffect(() => onDirty(isDirty), [isDirty, onDirty]);
 
@@ -491,35 +468,14 @@ function MembersTab({
           </button>
         </div>
 
-        {showAddMember && (
-          <div className="mb-2 p-2 bg-control rounded border border-separator">
-            <input
-              aria-label="Search roles to add as member"
-              ref={(el) => { el?.focus(); }}
-              value={addMemberSearch}
-              onChange={(e) => setAddMemberSearch(e.target.value)}
-              placeholder="Search roles…"
-              className="w-full px-2 py-1 text-[12px] bg-transparent outline-none"
-            />
-            <div className="max-h-32 overflow-y-auto mt-1">
-              {availableForMembers.length === 0 ? (
-                <div className="px-2 py-1 text-[12px] text-tertiary">No roles available</div>
-              ) : (
-                availableForMembers.map((r) => (
-                  <button
-                    key={r.name}
-                    type="button"
-                    onClick={() => addMember(r.name)}
-                    className="flex w-full items-center gap-2 px-2 py-1 text-[12px] text-label rounded hover:bg-hover transition-colors"
-                  >
-                    <User size={11} className="text-tertiary" />
-                    {r.name}
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+        <RolePicker
+          open={showAddMember}
+          label="Search roles to add as member"
+          roles={allRolesData}
+          excluded={new Set([roleName, ...members])}
+          onSelect={addMember}
+          className="mb-2"
+        />
 
         <div className="space-y-0.5">
           {members.length === 0 && (
@@ -567,35 +523,14 @@ function MembersTab({
           </button>
         </div>
 
-        {showAddMemberOf && (
-          <div className="mb-2 p-2 bg-control rounded border border-separator">
-            <input
-              aria-label="Search roles to add to member of"
-              ref={(el) => { el?.focus(); }}
-              value={addMemberOfSearch}
-              onChange={(e) => setAddMemberOfSearch(e.target.value)}
-              placeholder="Search roles…"
-              className="w-full px-2 py-1 text-[12px] bg-transparent outline-none"
-            />
-            <div className="max-h-32 overflow-y-auto mt-1">
-              {availableForMemberOf.length === 0 ? (
-                <div className="px-2 py-1 text-[12px] text-tertiary">No roles available</div>
-              ) : (
-                availableForMemberOf.map((r) => (
-                  <button
-                    key={r.name}
-                    type="button"
-                    onClick={() => addMemberOf(r.name)}
-                    className="flex w-full items-center gap-2 px-2 py-1 text-[12px] text-label rounded hover:bg-hover transition-colors"
-                  >
-                    <User size={11} className="text-tertiary" />
-                    {r.name}
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+        <RolePicker
+          open={showAddMemberOf}
+          label="Search roles to add to member of"
+          roles={allRolesData}
+          excluded={new Set([roleName, ...memberOf])}
+          onSelect={addMemberOf}
+          className="mb-2"
+        />
 
         <div className="space-y-0.5">
           {memberOf.length === 0 && (

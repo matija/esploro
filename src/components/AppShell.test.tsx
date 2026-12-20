@@ -554,6 +554,30 @@ describe("privilege drafts", () => {
     });
   }
 
+  it("excludes the current role and existing memberships in each direction", async () => {
+    openReaderRole();
+    fakeCommands.listRoles.mockResolvedValue(
+      ["reader", "alice", "bob", "staff", "team"].map((name) => ({ ...role, name })),
+    );
+    fakeCommands.listRoleMembers.mockResolvedValue({ members: ["alice"], memberOf: ["staff"] });
+    const user = renderShell();
+    await user.click(await screen.findByRole("button", { name: "Members" }));
+    await user.click(await screen.findByRole("button", { name: "Add member" }));
+    const picker = () => within(screen.getByRole("list"));
+    expect(picker().queryByText("reader")).toBeNull();
+    expect(picker().queryByText("alice")).toBeNull();
+    await user.click(picker().getByText("bob"));
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(picker().queryByText("reader")).toBeNull();
+    expect(picker().queryByText("staff")).toBeNull();
+    await user.click(picker().getByText("team"));
+    await user.click(screen.getByRole("button", { name: "Apply (2 ops)" }));
+    expect(fakeCommands.manageRoleMembership).toHaveBeenCalledWith(SESSION_ID, [
+      { op: "grant", role: "reader", member: "bob" },
+      { op: "grant", role: "team", member: "reader" },
+    ]);
+  });
+
   it("keeps grants distinct across schemas and applies edits in click order", async () => {
     openReaderRole();
     fakeCommands.listRolePrivileges.mockResolvedValue({

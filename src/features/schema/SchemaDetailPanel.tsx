@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useReducer } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useDraftSession } from "../../lib/useDraftSession";
-import { Layers, User, Plus } from "lucide-react";
+import { Layers, Plus } from "lucide-react";
 import { useAppStore, type Tab } from "../../store";
 import { useToast } from "../../components/Toast";
 import { rolesApi } from "../roles/api";
 import type { SchemaPrivilegeOp } from "../roles/types";
 import { ApplyResultSummary } from "../roles/ApplyResultSummary";
+import { RolePicker } from "../roles/RolePicker";
 import { PrivilegeRow } from "../roles/PrivilegeRow";
 import {
   granteePrivileges,
@@ -22,14 +23,12 @@ type PrivsState = {
   applying: boolean;
   applyResults: { sql: string; error: string | null }[] | null;
   showRolePicker: boolean;
-  roleSearch: string;
 };
 
 type PrivsAction =
   | { type: "TOGGLE"; op: SchemaPrivilegeOp; serverHas: boolean }
   | { type: "ADD_GRANTEE"; name: string }
   | { type: "TOGGLE_PICKER" }
-  | { type: "SET_SEARCH"; value: string }
   | { type: "APPLY_START" }
   | { type: "APPLY_DONE"; results: { sql: string; error: string | null }[] }
   | { type: "APPLY_END" }
@@ -45,12 +44,9 @@ function privsReducer(state: PrivsState, action: PrivsAction): PrivsState {
         ...state,
         addedGrantees: [...state.addedGrantees, action.name],
         showRolePicker: false,
-        roleSearch: "",
       };
     case "TOGGLE_PICKER":
       return { ...state, showRolePicker: !state.showRolePicker };
-    case "SET_SEARCH":
-      return { ...state, roleSearch: action.value };
     case "APPLY_START":
       return { ...state, applying: true };
     case "APPLY_DONE": {
@@ -103,9 +99,8 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
     applying: false,
     applyResults: null as { sql: string; error: string | null }[] | null,
     showRolePicker: false,
-    roleSearch: "",
   });
-  const { pendingOps, addedGrantees, applying, applyResults, showRolePicker, roleSearch } = state;
+  const { pendingOps, addedGrantees, applying, applyResults, showRolePicker } = state;
 
   const grants = useMemo(
     () => granteePrivileges(infoData?.grantees ?? [], addedGrantees),
@@ -148,12 +143,6 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
     );
   }
 
-  const availableRoles = showRolePicker
-    ? (allRolesData ?? []).filter(
-        (r) => !grants.has(r.name) && r.name.toLowerCase().includes(roleSearch.toLowerCase()),
-      )
-    : [];
-
   const isDirty = pendingOps.size > 0;
 
   return (
@@ -182,37 +171,14 @@ export function SchemaDetailPanel({ tab }: { tab: Tab }) {
           </button>
         </div>
 
-        {showRolePicker && (
-          <div className="mb-3 p-2 bg-control rounded border border-separator">
-            <input
-              aria-label="Search roles to add as grantee"
-              ref={(el) => { el?.focus(); }}
-              value={roleSearch}
-              onChange={(e) => dispatch({ type: "SET_SEARCH", value: e.target.value })}
-              placeholder="Search roles…"
-              className="w-full px-2 py-1 text-[12px] bg-transparent outline-none"
-            />
-            <div className="max-h-32 overflow-y-auto mt-1">
-              {availableRoles.length === 0 ? (
-                <div className="px-2 py-1 text-[12px] text-tertiary">No roles available</div>
-              ) : (
-                availableRoles.map((r) => (
-                  <button
-                    key={r.name}
-                    type="button"
-                    onClick={() => {
-                      dispatch({ type: "ADD_GRANTEE", name: r.name });
-                    }}
-                    className="flex w-full items-center gap-2 px-2 py-1 text-[12px] text-label rounded hover:bg-hover transition-colors"
-                  >
-                    <User size={11} className="text-tertiary" />
-                    {r.name}
-                  </button>
-                ))
-              )}
-            </div>
-          </div>
-        )}
+        <RolePicker
+          open={showRolePicker}
+          label="Search roles to add as grantee"
+          roles={allRolesData}
+          excluded={grants}
+          onSelect={(name) => dispatch({ type: "ADD_GRANTEE", name })}
+          className="mb-3"
+        />
 
         {grants.size === 0 ? (
           <div className="text-[13px] text-tertiary">No privileges granted on this schema.</div>
