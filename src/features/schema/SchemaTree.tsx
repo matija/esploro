@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useDeferredValue } from "react";
+import { memo, useState, useEffect, useMemo, useDeferredValue } from "react";
 import { createPortal } from "react-dom";
 import { useQuery, useQueries, useQueryClient } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
@@ -195,36 +195,44 @@ function ColBadge({
   );
 }
 
-interface RowProps {
-  node: TreeNode;
-  isExpanded: boolean;
-  isFocused: boolean;
-  isMysql?: boolean;
-  isRefreshing?: boolean;
-  onToggle: () => void;
-  onFocus: () => void;
-  onContextMenu: (x: number, y: number) => void;
-  onActivate: () => void;
-  onAction?: (action: string) => void;
+function isExpandable(node: TreeNode) {
+  return node.kind === "schema" || node.kind === "group" || node.kind === "table" || node.kind === "roles-group";
 }
 
-function TreeRow({
-  node,
+interface TreeActions {
+  toggleNode: (key: string) => void;
+  onContextMenu: (menu: ContextMenuState) => void;
+  onActivate: (item: FlatItem) => void;
+  onAction: (node: TreeNode, action: string, key: string) => void;
+}
+
+interface RowProps extends TreeActions {
+  item: FlatItem;
+  isExpanded: boolean;
+  isFocused: boolean;
+  isMysql: boolean;
+  isRefreshing: boolean;
+  onFocus: (key: string) => void;
+}
+
+const TreeRow = memo(function TreeRow({
+  item,
   isExpanded,
   isFocused,
   isMysql,
   isRefreshing,
-  onToggle,
+  toggleNode,
   onFocus,
   onContextMenu,
   onActivate,
   onAction,
 }: RowProps) {
+  const { node, key } = item;
   // No database level in the tree; MySQL is also one level shallower (no schema node)
   const depthAdj = isMysql ? -2 : -1;
   const handleContextMenu = (e: React.MouseEvent) => {
     e.preventDefault();
-    onContextMenu(e.clientX, e.clientY);
+    onContextMenu({ node, rowKey: key, x: e.clientX, y: e.clientY });
   };
 
   if (node.kind === "loading") {
@@ -269,11 +277,7 @@ function TreeRow({
     );
   }
 
-  const expandable =
-    node.kind === "schema" ||
-    node.kind === "group" ||
-    node.kind === "table" ||
-    node.kind === "roles-group";
+  const expandable = isExpandable(node);
 
   // Column row — special layout with badges
   if (node.kind === "column") {
@@ -287,11 +291,11 @@ function TreeRow({
           isFocused && "bg-accent/10 ring-1 ring-inset ring-accent/30 rounded",
         )}
         style={{ paddingLeft: (4 + depthAdj) * 10 + 8, paddingRight: 8 }}
-        onClick={onFocus}
+        onClick={() => onFocus(key)}
         onKeyDown={(e) => {
           if (e.key === "Enter" || e.key === " ") {
             e.preventDefault();
-            onFocus();
+            onFocus(key);
           }
         }}
         onContextMenu={handleContextMenu}
@@ -361,12 +365,14 @@ function TreeRow({
     return null;
   })();
 
-  const canRefresh = !!onAction && refreshScopeOf(node) !== null;
+  const canRefresh = refreshScopeOf(node) !== null;
   const hasInlineActions =
-    !!onAction &&
-    (node.kind === "table" || node.kind === "view" || node.kind === "roles-group" || canRefresh);
+    node.kind === "table" || node.kind === "view" || node.kind === "roles-group" || canRefresh;
 
-  const isDataNode = node.kind === "table" || node.kind === "view" || node.kind === "role" || node.kind === "schema";
+  function activateRow() {
+    onFocus(key);
+    onActivate(item);
+  }
 
   return (
     <div
@@ -379,23 +385,12 @@ function TreeRow({
         isFocused && "bg-accent/10 ring-1 ring-inset ring-accent/30 rounded",
       )}
       style={{ paddingLeft: depth * 10 + 8, paddingRight: 8 }}
-      onClick={() => {
-        onFocus();
-        if (isDataNode) {
-          onActivate();
-        } else if (expandable) {
-          onToggle();
-        }
-      }}
+      onClick={activateRow}
       onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
+        if (e.target === e.currentTarget && (e.key === "Enter" || e.key === " ")) {
           e.preventDefault();
-          onFocus();
-          if (isDataNode) {
-            onActivate();
-          } else if (expandable) {
-            onToggle();
-          }
+          e.stopPropagation();
+          activateRow();
         }
       }}
       onContextMenu={handleContextMenu}
@@ -408,8 +403,8 @@ function TreeRow({
           aria-label={isExpanded ? "Collapse" : "Expand"}
           onClick={(e) => {
             e.stopPropagation();
-            onFocus();
-            onToggle();
+            onFocus(key);
+            toggleNode(key);
           }}
           className="shrink-0 p-0 text-secondary hover:text-label transition-colors"
         >
@@ -452,7 +447,7 @@ function TreeRow({
             <button
               type="button"
               title="Create role"
-              onClick={(e) => { e.stopPropagation(); onAction?.("create-role"); }}
+              onClick={(e) => { e.stopPropagation(); onAction(node, "create-role", key); }}
               className="p-0.5 rounded text-tertiary hover:text-accent hover:bg-accent/10 transition-colors duration-[var(--motion-fast)]"
             >
               <Plus size={10} />
@@ -463,7 +458,7 @@ function TreeRow({
               <button
                 type="button"
                 title="Open in table viewer"
-                onClick={(e) => { e.stopPropagation(); onAction?.("open-table"); }}
+                onClick={(e) => { e.stopPropagation(); onAction(node, "open-table", key); }}
                 className="p-0.5 rounded text-tertiary hover:text-accent hover:bg-accent/10 transition-colors duration-[var(--motion-fast)]"
               >
                 <ExternalLink size={10} />
@@ -471,7 +466,7 @@ function TreeRow({
               <button
                 type="button"
                 title="Open in query editor"
-                onClick={(e) => { e.stopPropagation(); onAction?.("open-query"); }}
+                onClick={(e) => { e.stopPropagation(); onAction(node, "open-query", key); }}
                 className="p-0.5 rounded text-tertiary hover:text-accent hover:bg-accent/10 transition-colors duration-[var(--motion-fast)]"
               >
                 <TerminalIcon size={10} />
@@ -484,7 +479,7 @@ function TreeRow({
               title={node.kind === "roles-group" || node.kind === "role" ? "Refresh roles" : "Refresh schema"}
               aria-label={node.kind === "roles-group" || node.kind === "role" ? "Refresh roles" : "Refresh schema"}
               disabled={isRefreshing}
-              onClick={(e) => { e.stopPropagation(); onAction?.("refresh"); }}
+              onClick={(e) => { e.stopPropagation(); onAction(node, "refresh", key); }}
               className="p-0.5 rounded text-tertiary hover:text-accent hover:bg-accent/10 transition-colors duration-[var(--motion-fast)] disabled:hover:bg-transparent"
             >
               <RotateCw size={10} className={cn(isRefreshing && "animate-spin")} />
@@ -505,7 +500,7 @@ function TreeRow({
       )}
     </div>
   );
-}
+});
 
 // ─── Create Role Modal ────────────────────────────────────────────────────────
 
@@ -709,7 +704,7 @@ function nodeDepth(node: TreeNode): number {
   return 0;
 }
 
-export function SchemaTree({ sessionId, connectionId }: Props) {
+export const SchemaTree = memo(function SchemaTree({ sessionId, connectionId }: Props) {
   const { toast } = useToast();
   const confirm = useConfirm();
   const {
@@ -718,7 +713,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
     addTab,
     setActiveTab,
     addRecentObject,
-    tabs,
     profiles,
   } = useAppStore(
     useShallow((state) => ({
@@ -727,11 +721,9 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
       addTab: state.addTab,
       setActiveTab: state.setActiveTab,
       addRecentObject: state.addRecentObject,
-      tabs: state.tabs,
       profiles: state.profiles,
     })),
   );
-  const isExp = (key: string) => !!expandedNodes[key];
 
   const profile = profiles.find((p) => p.id === connectionId);
   const driver = profile?.driver ?? "postgres";
@@ -743,7 +735,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
   const deferredSearchQuery = useDeferredValue(searchQuery);
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [showCreateRole, setShowCreateRole] = useState(false);
-  const [focusedKey, setFocusedKey] = useState<string | null>(null);
 
   const [refreshingKeys, setRefreshingKeys] = useState<ReadonlySet<string>>(new Set());
 
@@ -1146,92 +1137,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
     targetDatabase,
   ]);
 
-  // ── Keyboard navigation ───────────────────────────────────────────────────────
-
-  const focusedIndex = focusedKey !== null
-    ? items.findIndex(({ key }) => key === focusedKey)
-    : -1;
-
-  function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
-    if (e.target instanceof HTMLInputElement) return;
-
-    const navItems = items.filter(({ node }) => isNavigable(node));
-    if (navItems.length === 0) return;
-    if (e.key.startsWith("Arrow")) e.currentTarget.focus({ preventScroll: true });
-
-    switch (e.key) {
-      case "ArrowDown": {
-        e.preventDefault();
-        e.stopPropagation();
-        if (focusedIndex < 0) {
-          setFocusedKey(navItems[0].key);
-        } else {
-          for (let i = focusedIndex + 1; i < items.length; i++) {
-            if (isNavigable(items[i].node)) { setFocusedKey(items[i].key); break; }
-          }
-        }
-        break;
-      }
-      case "ArrowUp": {
-        e.preventDefault();
-        e.stopPropagation();
-        if (focusedIndex <= 0) break;
-        for (let i = focusedIndex - 1; i >= 0; i--) {
-          if (isNavigable(items[i].node)) { setFocusedKey(items[i].key); break; }
-        }
-        break;
-      }
-      case "ArrowRight": {
-        e.preventDefault();
-        e.stopPropagation();
-        if (focusedIndex < 0) break;
-        const { node } = items[focusedIndex];
-        const nkey = keyForNode(node);
-        if (nkey && !isExp(nkey)) toggleNode(nkey);
-        break;
-      }
-      case "ArrowLeft": {
-        e.preventDefault();
-        e.stopPropagation();
-        if (focusedIndex < 0) break;
-        const { node } = items[focusedIndex];
-        const nkey = keyForNode(node);
-        if (nkey && isExp(nkey)) {
-          toggleNode(nkey);
-        } else {
-          // Move to nearest ancestor (lower depth)
-          const curDepth = nodeDepth(node);
-          for (let i = focusedIndex - 1; i >= 0; i--) {
-            if (isNavigable(items[i].node) && nodeDepth(items[i].node) < curDepth) {
-              setFocusedKey(items[i].key);
-              break;
-            }
-          }
-        }
-        break;
-      }
-      case "Enter": {
-        e.preventDefault();
-        e.stopPropagation();
-        if (focusedIndex < 0) break;
-        const { node } = items[focusedIndex];
-        if (node.kind === "table" || node.kind === "view") {
-          openTable(node);
-        } else if (node.kind === "role") {
-          openRole(node);
-        } else if (node.kind === "schema") {
-          openSchema(node);
-        } else {
-          const nkey = keyForNode(node);
-          if (nkey) toggleNode(nkey);
-        }
-        break;
-      }
-      default:
-        break;
-    }
-  }
-
   // ── Actions ──────────────────────────────────────────────────────────────────
 
   function handleAction(node: TreeNode, action: string, rowKey: string) {
@@ -1320,7 +1225,7 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
 
     // Reuse an existing tab for this exact table so repeat clicks don't
     // spawn duplicates — focus it instead.
-    const existing = tabs.find(
+    const existing = useAppStore.getState().tabs.find(
       (t) =>
         t.type === "table" &&
         t.tableContext?.connectionId === connectionId &&
@@ -1357,7 +1262,7 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
 
   function openSchema(node: TreeNode) {
     if (node.kind !== "schema") return;
-    const existing = tabs.find(
+    const existing = useAppStore.getState().tabs.find(
       (t) =>
         t.type === "schema" &&
         t.schemaContext?.connectionId === connectionId &&
@@ -1377,7 +1282,7 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
 
   function openRole(node: TreeNode) {
     if (node.kind !== "role") return;
-    const existing = tabs.find(
+    const existing = useAppStore.getState().tabs.find(
       (t) => t.type === "role" && t.roleContext?.connectionId === connectionId && t.roleContext?.roleName === node.name,
     );
     if (existing) {
@@ -1387,34 +1292,23 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
     }
   }
 
-  function keyForNode(node: TreeNode): string {
-    switch (node.kind) {
-      case "schema":
-        return schemaKey(connectionId, node.database, node.name);
-      case "group":
-        return groupKey(connectionId, node.database, node.schema, node.label);
-      case "table":
-        return tableKey(connectionId, node.database, node.schema, node.name);
-      case "roles-group":
-        return rolesGroupKey;
-      default:
-        return "";
-    }
+  function activate({ node, key }: FlatItem) {
+    if (node.kind === "table" || node.kind === "view") openTable(node);
+    else if (node.kind === "role") openRole(node);
+    else if (node.kind === "schema") openSchema(node);
+    else if (node.kind === "group" || node.kind === "roles-group") toggleNode(key);
   }
 
-  // ── Render ───────────────────────────────────────────────────────────────────
-
   return (
-    <div
-      role="tree"
-      className="flex flex-col outline-none"
-      tabIndex={0}
-      onKeyDown={handleKeyDown}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-          setFocusedKey(null);
-        }
-      }}
+    <TreeView
+      items={items}
+      isMysql={isMysql}
+      expandedNodes={expandedNodes}
+      refreshingKeys={refreshingKeys}
+      toggleNode={toggleNode}
+      onContextMenu={setContextMenu}
+      onActivate={activate}
+      onAction={handleAction}
     >
       {/* Search input */}
       <div className="px-2 pt-1 pb-1.5 flex items-center gap-1">
@@ -1422,7 +1316,6 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
           <Search size={10} className="text-secondary shrink-0" />
           <input
             aria-label="Filter tables"
-            onFocus={() => setFocusedKey(null)}
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filter tables…"
@@ -1449,35 +1342,11 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
         </button>
       </div>
 
-      {/* Tree nodes */}
       {deferredSearchQuery.trim() && items.length === 0 && (
         <div className="px-3 py-2 text-xs text-secondary">
           No tables matching "{searchQuery}"
         </div>
       )}
-      <SchemaRows items={items} focusedIndex={focusedIndex}>
-        {({ key, node }) => {
-          const nkey = keyForNode(node);
-          return (
-            <TreeRow
-              node={node}
-              isExpanded={nkey ? isExp(nkey) : false}
-              isFocused={key === focusedKey}
-              isMysql={isMysql}
-              isRefreshing={refreshingKeys.has(key)}
-              onToggle={() => nkey && toggleNode(nkey)}
-              onFocus={() => setFocusedKey(key)}
-              onContextMenu={(x, y) => setContextMenu({ node, rowKey: key, x, y })}
-              onActivate={() => {
-                if (node.kind === "table" || node.kind === "view") openTable(node);
-                else if (node.kind === "role") openRole(node);
-                else if (node.kind === "schema") openSchema(node);
-              }}
-              onAction={(action) => handleAction(node, action, key)}
-            />
-          );
-        }}
-      </SchemaRows>
 
       {/* Context menu */}
       {contextMenu && (
@@ -1498,6 +1367,131 @@ export function SchemaTree({ sessionId, connectionId }: Props) {
           }}
         />
       )}
+    </TreeView>
+  );
+});
+
+interface TreeViewProps extends TreeActions {
+  items: FlatItem[];
+  expandedNodes: Record<string, true>;
+  refreshingKeys: ReadonlySet<string>;
+  isMysql: boolean;
+  children: React.ReactNode;
+}
+
+function TreeView({
+  items,
+  expandedNodes,
+  refreshingKeys,
+  isMysql,
+  toggleNode,
+  onContextMenu,
+  onActivate,
+  onAction,
+  children,
+}: TreeViewProps) {
+  const [focusedKey, setFocusedKey] = useState<string | null>(null);
+  const focusedIndex = focusedKey !== null
+    ? items.findIndex(({ key }) => key === focusedKey)
+    : -1;
+
+  function handleKeyDown(e: React.KeyboardEvent<HTMLDivElement>) {
+    if (e.target instanceof HTMLInputElement || (e.key === "Enter" && e.target instanceof HTMLButtonElement)) {
+      e.stopPropagation();
+      return;
+    }
+
+    if (!items.some(({ node }) => isNavigable(node))) return;
+    if (e.key.startsWith("Arrow")) e.currentTarget.focus({ preventScroll: true });
+
+    switch (e.key) {
+      case "ArrowDown": {
+        e.preventDefault();
+        e.stopPropagation();
+        for (let i = focusedIndex + 1; i < items.length; i++) {
+          if (isNavigable(items[i].node)) { setFocusedKey(items[i].key); break; }
+        }
+        break;
+      }
+      case "ArrowUp": {
+        e.preventDefault();
+        e.stopPropagation();
+        if (focusedIndex <= 0) break;
+        for (let i = focusedIndex - 1; i >= 0; i--) {
+          if (isNavigable(items[i].node)) { setFocusedKey(items[i].key); break; }
+        }
+        break;
+      }
+      case "ArrowRight": {
+        e.preventDefault();
+        e.stopPropagation();
+        if (focusedIndex < 0) break;
+        const { node, key } = items[focusedIndex];
+        if (isExpandable(node) && !expandedNodes[key]) toggleNode(key);
+        break;
+      }
+      case "ArrowLeft": {
+        e.preventDefault();
+        e.stopPropagation();
+        if (focusedIndex < 0) break;
+        const { node, key } = items[focusedIndex];
+        if (isExpandable(node) && expandedNodes[key]) {
+          toggleNode(key);
+        } else {
+          const curDepth = nodeDepth(node);
+          for (let i = focusedIndex - 1; i >= 0; i--) {
+            if (isNavigable(items[i].node) && nodeDepth(items[i].node) < curDepth) {
+              setFocusedKey(items[i].key);
+              break;
+            }
+          }
+        }
+        break;
+      }
+      case "Enter": {
+        e.preventDefault();
+        e.stopPropagation();
+        if (focusedIndex < 0) break;
+        onActivate(items[focusedIndex]);
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  return (
+    <div
+      role="tree"
+      className="flex flex-col outline-none"
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
+      onFocus={(e) => {
+        if (e.target instanceof HTMLInputElement) setFocusedKey(null);
+      }}
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setFocusedKey(null);
+        }
+      }}
+    >
+      {children}
+      <SchemaRows items={items} focusedIndex={focusedIndex}>
+        {(item) => (
+          <TreeRow
+            item={item}
+            isExpanded={!!expandedNodes[item.key]}
+            isFocused={item.key === focusedKey}
+            isMysql={isMysql}
+            isRefreshing={refreshingKeys.has(item.key)}
+            toggleNode={toggleNode}
+            onFocus={setFocusedKey}
+            onContextMenu={onContextMenu}
+            onActivate={onActivate}
+            onAction={onAction}
+          />
+        )}
+      </SchemaRows>
     </div>
   );
 }

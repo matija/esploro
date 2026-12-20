@@ -310,6 +310,56 @@ describe("lazy expansion", () => {
     expect(listObjects).toHaveBeenCalledTimes(1);
   });
 
+  it("navigates and reuses live tabs without traversing the cached tables again", async () => {
+    const readTables = vi.fn(() => OBJECTS.tables);
+    listObjects.mockResolvedValue({
+      ...OBJECTS,
+      get tables() { return readTables(); },
+    });
+    const { user } = await renderTree();
+    await screen.findByText("public");
+    await expandRow(user, "public");
+    await screen.findByText("Tables");
+    await user.click(row("Tables"));
+    await screen.findByText("users");
+    expect(readTables).toHaveBeenCalled();
+    readTables.mockClear();
+
+    const tree = screen.getByRole("tree");
+    const press = (key: string) => fireEvent.keyDown(tree, { key });
+    press("ArrowDown");
+    press("Enter");
+    const usersId = useAppStore.getState().activeTabId;
+    press("ArrowDown");
+    press("Enter");
+    expect(useAppStore.getState().tabs.map((tab) => tab.title)).toEqual(["public.users", "public.orders"]);
+    press("ArrowUp");
+    press("Enter");
+    expect(useAppStore.getState().activeTabId).toBe(usersId);
+    expect(useAppStore.getState().tabs).toHaveLength(2);
+    expect(readTables).not.toHaveBeenCalled();
+  });
+
+  it("keeps keyboard actions on the focused tree control", async () => {
+    const parentKeyDown = vi.fn();
+    const user = userEvent.setup();
+    renderWithProviders(
+      <div onKeyDown={parentKeyDown}>
+        <SchemaTree sessionId="session-1" connectionId="conn-1" />
+      </div>,
+    );
+    await screen.findByText("public");
+    const expand = within(row("public")).getByRole("button", { name: "Expand" });
+    expand.focus();
+    await user.keyboard("{Enter}");
+    await screen.findByText("Tables");
+    const filter = screen.getByLabelText("Filter tables");
+    await user.click(filter);
+    await user.keyboard("{ArrowDown}{Enter}");
+    expect(parentKeyDown).not.toHaveBeenCalled();
+    expect(useAppStore.getState().tabs).toHaveLength(0);
+  });
+
   it("stops fetching a level again once it is collapsed and re-expanded", async () => {
     const { user } = await renderTree();
     await screen.findByText("public");
