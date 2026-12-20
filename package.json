@@ -1,6 +1,6 @@
 {
   "name": "esploro",
-  "version": "0.12.8",
+  "version": "0.12.9",
   "description": "A modern, sleek and fast database client for PostgreSQL, MySQL, and MariaDB.",
   "author": "Matija Munjaković",
   "license": "MIT",
