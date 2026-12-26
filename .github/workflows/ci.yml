@@ -77,9 +77,98 @@ jobs:
         continue-on-error: true
         run: npm run deps:check
 
-  release:
+  plan_release:
+    name: Plan release
     needs: check
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Find a new stable version on main
+        id: plan
+        env:
+          BEFORE: ${{ github.event.before }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(node build/plan-release.mjs "$BEFORE")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+  build_release:
+    name: Build release
+    needs: plan_release
+    if: needs.plan_release.outputs.version != ''
+    runs-on: macos-15
+    timeout-minutes: 90
+    environment: esploro-prod-release
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 22
+      - name: Install Rust targets
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Cache release dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          key: macos-release
+          cache-bin: false
+          cache-on-failure: true
+      - name: Build, sign, and notarize both architectures
+        env:
+          APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: bash build/ci-release-assets.sh "$RUNNER_TEMP/esploro-release"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: macos-release
+          path: ${{ runner.temp }}/esploro-release/
+          if-no-files-found: error
+          overwrite: true
+          compression-level: 0
+          retention-days: 7
+
+  publish_release:
+    name: Publish release
+    needs: [plan_release, build_release]
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    uses: ./.github/workflows/release.yml
+    concurrency:
+      group: publish-release
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: macos-release
+          path: ${{ runner.temp }}/esploro-release
+      - name: Publish if this version is still current and unreleased
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          PLANNED_VERSION: ${{ needs.plan_release.outputs.version }}
+        run: |
+          version=$(node build/plan-release.mjs)
+          if [[ "$version" == "$PLANNED_VERSION" ]]; then
+            bash build/publish-release.sh "$RUNNER_TEMP/esploro-release"
+          else
+            echo "Release $PLANNED_VERSION is already published or no longer current."
+          fi
