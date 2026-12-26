@@ -33,3 +33,8 @@ security-framework = "=2.11.1"
 
 [features]
 integration-db = []
+
+[[example]]
+name = "mcp_stdio_fixture"
+path = "tests/integration/stdio_fixture.rs"
+required-features = ["integration-db"]

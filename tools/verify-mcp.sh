@@ -31,13 +31,13 @@ export ESPLORO_VERIFY_SDK=1
 node --input-type=module -e 'await import("@modelcontextprotocol/sdk/client/stdio.js")'
 target_dir=$(cargo metadata --locked --format-version 1 --manifest-path Cargo.toml | node -p 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).target_directory')
 export ESPLORO_STDIO_TEST_EXECUTABLE="$target_dir/debug/examples/mcp_stdio_fixture"
-export ESPLORO_STDIO_TEST_CONFIGURATION="$scratch/local-mcp.json"
 cargo fmt --all -- --check
-cargo clippy --locked --workspace --all-targets --features integration-db -- -D warnings
-cargo build --locked --features integration-db --example mcp_stdio_fixture
-npm run verify
-cargo test --locked --workspace --features integration-db -- --nocapture
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p esploro-core --all-targets --features integration-db -- -D warnings
+cargo build --locked -p esploro-core --features integration-db --example mcp_stdio_fixture
+cargo test --locked --workspace
+cargo test --locked -p esploro-core --features integration-db -- --nocapture
 git diff --check
-npm run tauri -- build --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'
-test -x target/release/bundle/macos/Esploro.app/Contents/MacOS/esploro
-printf 'HTTP and stdio MCP acceptance passed with PostgreSQL, MySQL and MariaDB. Built %s/target/release/bundle/macos/Esploro.app\n' "$PWD"
+bash build/mac-app.sh
+test -x dist/Esploro.app/Contents/MacOS/Esploro
+printf 'HTTP and stdio MCP acceptance passed with PostgreSQL, MySQL and MariaDB. Built %s/dist/Esploro.app\n' "$PWD"

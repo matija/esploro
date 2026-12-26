@@ -34,7 +34,7 @@ Remove a profile grant or clear **Enable MCP** to stop access and cancel MCP wor
 
 **Settings → MCP Activity** shows the latest 20 query attempts. SQL literals and database errors can contain sensitive information. History excludes result rows and bearer tokens. If storage fails, history stays in memory without blocking startup or successful query results.
 
-See the [MCP reference](src-tauri/src/mcp/README.md) for client setup, pagination, limits, and SQL support.
+See the [MCP reference](docs/mcp.md) for client setup, pagination, limits, and SQL support.
 
 ## Download
 
@@ -52,17 +52,18 @@ Commercial license checks use an online service. See the [privacy policy](https:
 
 ## Development
 
-Esploro uses Tauri 2, Rust, React, and TypeScript. Issues and pull requests are welcome.
+Esploro is a native macOS app written in Rust and drawn with [Rune](https://github.com/anomalyco/rune). Issues and pull requests are welcome.
 
-See the [development guide](docs/development.md) for local verification and MCP acceptance tests.
+Run `make dev` to start the app with the built-in Atelier Demo database, and `make verify` to run formatting, Clippy, and tests. See the [development guide](docs/development.md) for snapshots, packaging, and MCP acceptance tests.
 
 ## Release
 
-From the app root, run `make release` to build, notarize, and publish Apple
-Silicon and Intel builds. It then updates and pushes the Homebrew cask in
-`../homebrew-tap` and the download links in `../esploro.web`. GitHub Actions
-deploys the website. Both checkouts must be clean and match their remote
-default branches. Both macOS Rust targets must be installed.
+From the app root, run `make release` (`build/release-all.sh`) to build,
+notarize, and publish Apple Silicon and Intel DMGs. It then updates and pushes
+the Homebrew cask in `../homebrew-tap` and the download links in
+`../esploro.web`. GitHub Actions deploys the website. Both checkouts must be
+clean and match their remote default branches. Both macOS Rust targets must be
+installed.
 
 To change the version, run `./build/bump.sh <version>`, then commit and push
 the bump before releasing. The existing signing environment is required.

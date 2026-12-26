@@ -367,7 +367,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn tools_load_profiles_and_authorize_before_credentials_without_tauri() {
+    async fn tools_load_profiles_and_authorize_before_credentials() {
         let granted = profile("postgres");
         let denied = profile("mysql");
         let lookups = Arc::new(std::sync::Mutex::new(Vec::new()));

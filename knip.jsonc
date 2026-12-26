@@ -1,7 +1,0 @@
-{
-  "$schema": "https://unpkg.com/knip@5/schema.json",
-  "entry": ["src/globals.d.ts", "tools/mcp/verify-client.mjs"],
-  "ignoreIssues": {
-    "src/lib/bindings.ts": ["types"]
-  }
-}

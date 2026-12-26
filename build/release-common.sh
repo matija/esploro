@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Shared validation + setup for build/release.sh and build/release-intel.sh.
-# Sourced by both; exports APPLE_*, TAURI_SIGNING_PRIVATE_KEY, RELEASE_VERSION,
-# RELEASE_TAG, GH_REPO, defines notarize_dmg(), and the logging helpers below.
+# Sourced by both; exports APPLE_*, RELEASE_VERSION, RELEASE_TAG, GH_REPO,
+# defines notarize_dmg(), and the logging helpers below.
 
 # --- pretty output -------------------------------------------------------
 # Colors only when attached to a terminal and NO_COLOR is unset.
@@ -78,37 +78,7 @@ if ! security find-identity -v -p codesigning | grep -Fq "$APPLE_SIGNING_IDENTIT
   exit 1
 fi
 
-# Normalize the Tauri updater signing key to TAURI_SIGNING_PRIVATE_KEY (base64).
-# Accepts TAURI_SIGNING_PRIVATE_KEY_PATH (file) or TAURI_SIGNING_PRIVATE_KEY (inline);
-# either may hold a plaintext minisign secret ("untrusted comment: ...") or its base64.
-TAURI_SIGNING_PRIVATE_KEY="${TAURI_SIGNING_PRIVATE_KEY:-}"
-TAURI_SIGNING_PRIVATE_KEY_PATH=$(expand_tilde "${TAURI_SIGNING_PRIVATE_KEY_PATH:-}")
-if [[ -n "$TAURI_SIGNING_PRIVATE_KEY_PATH" ]]; then
-  [[ -f "$TAURI_SIGNING_PRIVATE_KEY_PATH" ]] || {
-    err "TAURI_SIGNING_PRIVATE_KEY_PATH file not found: $TAURI_SIGNING_PRIVATE_KEY_PATH"; exit 1
-  }
-  TAURI_SIGNING_PRIVATE_KEY=$(<"$TAURI_SIGNING_PRIVATE_KEY_PATH")
-elif [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
-  err "set TAURI_SIGNING_PRIVATE_KEY_PATH or TAURI_SIGNING_PRIVATE_KEY."
-  info "Generate one with: npm run tauri signer generate -- --ci -w ~/.tauri/esploro.key"
-  exit 1
-fi
-unset TAURI_SIGNING_PRIVATE_KEY_PATH
-
-if [[ "$TAURI_SIGNING_PRIVATE_KEY" == "untrusted comment:"* \
-   || "$TAURI_SIGNING_PRIVATE_KEY" == "trusted comment:"* ]]; then
-  TAURI_SIGNING_PRIVATE_KEY=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | base64 | tr -d '\n')
-elif printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\n\r' | base64 -d 2>/dev/null \
-     | head -n 1 | grep -Eq '^(untrusted|trusted) comment:'; then
-  TAURI_SIGNING_PRIVATE_KEY=$(printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '\n\r')
-else
-  err "Tauri signing key isn't a recognizable minisign secret (plaintext or base64)."
-  exit 1
-fi
-
 export APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_KEY_PATH APPLE_API_ISSUER
-export TAURI_SIGNING_PRIVATE_KEY
-export TAURI_SIGNING_PRIVATE_KEY_PASSWORD=""
 
 RELEASE_VERSION=$(node -e 'process.stdout.write(require("./package.json").version)')
 RELEASE_TAG="${RELEASE_TAG:-$RELEASE_VERSION}"

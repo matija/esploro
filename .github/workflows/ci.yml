@@ -2,16 +2,45 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, rune-migration]
   pull_request:
     branches: [main]
 
 jobs:
   check:
-    name: Lint & Type-check
+    name: Check
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.99.1"
+          components: clippy, rustfmt
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Clippy (integration-db)
+        run: cargo clippy -p esploro-core --all-targets --locked --features integration-db -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace --locked
+
+      - name: Build binary
+        run: cargo build -p esploro-app --locked
+
+      - name: Cargo lockfile sync
+        run: cargo metadata --locked --format-version 1 > /dev/null
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -19,41 +48,8 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Install frontend deps
+      - name: Install MCP acceptance client deps
         run: npm ci
-
-      - name: TypeScript type-check
-        run: npm run type-check
-
-      - name: ESLint
-        run: npm run lint
-
-      - name: Frontend tests
-        run: npm test
-
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Clippy
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml -- -D warnings
-
-      - name: Cargo test
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-
-      # ── Dependency safety (PRD Workstream 1: bump safety) ─────────────────
-      # npm lockfile sync is already enforced by `npm ci` above: it aborts if
-      # package.json and package-lock.json disagree. This asserts the same for
-      # Cargo — `--locked` fails before any download if Cargo.lock would need
-      # to change, so an out-of-band lockfile drift cannot land.
-      - name: Cargo lockfile sync
-        run: cargo metadata --locked --format-version 1 --manifest-path Cargo.toml > /dev/null
 
       # Bot policy: this repo deliberately uses no Dependabot/Renovate (see
       # docs/dependencies.md). Fail if a bot config is dropped in, so the
@@ -73,37 +69,6 @@ jobs:
           fi
           echo "No dependency-bot config present — policy holds."
 
-      # Cooldown gate across both ecosystems (npm + cargo). Non-blocking until
-      # one green run confirms it is stable on CI; then drop continue-on-error
-      # to enforce. The npm half is already blocking via the `preinstall` hook
-      # that runs during `npm ci`; this adds the cargo half and a unified report.
       - name: Dependency cooldown (npm + cargo)
         continue-on-error: true
         run: npm run deps:check
-
-  build:
-    name: Build (macOS)
-    runs-on: macos-latest
-    needs: check
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Setup Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: npm
-
-      - name: Install frontend deps
-        run: npm ci
-
-      - name: Rust toolchain
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Rust cache
-        uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Build
-        run: npm run tauri -- build

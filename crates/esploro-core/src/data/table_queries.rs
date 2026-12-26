@@ -15,7 +15,7 @@ pub(super) const MAX_CELL_VALUE_BYTES: usize = 256 * 1024;
 
 /// Ceiling on the summed cell payload of one page of rows. Rows are added
 /// until the accumulated size crosses this, so a page of wide rows can never
-/// serialise a multi-hundred-megabyte IPC message into the webview. 32 MiB is
+/// serialise a multi-hundred-megabyte result payload. 32 MiB is
 /// far more than a visible page needs and far below where the IPC bridge
 /// starts to stall.
 pub(super) const MAX_PAYLOAD_BYTES: usize = 32 * 1024 * 1024;

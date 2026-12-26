@@ -1,4 +1,4 @@
-//! Structured application error returned by every Tauri command.
+//! Structured application error shared by all backend operations.
 //!
 //! Commands return `Result<T, AppError>`. `AppError` serializes as an
 //! internally-tagged object — `{ "kind": "...", "message": "...", "code": ...,

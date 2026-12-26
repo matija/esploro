@@ -252,7 +252,7 @@ fn build_mysql_pool(
 }
 
 // ---------------------------------------------------------------------------
-// Tauri commands
+// Connection operations
 // ---------------------------------------------------------------------------
 pub async fn list_connections(directory: &Path) -> Result<Vec<ConnectionProfile>, AppError> {
     load_profiles(directory).await

@@ -10,7 +10,7 @@ Developers and engineers on macOS who work with PostgreSQL, MySQL, or MariaDB da
 
 ## Product Purpose
 
-Esploro is a modern, sleek, fast SQL client for Mac (Tauri 2: Rust backend, React frontend). It exists to feel local, quick, and focused — a lightweight alternative to heavy enterprise database tools. Success looks like: instant startup, dense-but-legible data grids, keyboard-first workflows, and an interface that stays out of the way of the SQL.
+Esploro is a modern, sleek, fast native SQL client for Mac, written in Rust with Rune. It exists to feel local, quick, and focused — a lightweight alternative to heavy enterprise database tools. Success looks like: instant startup, dense-but-legible data grids, keyboard-first workflows, and an interface that stays out of the way of the SQL.
 
 ## Brand Personality
 

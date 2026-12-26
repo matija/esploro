@@ -51,7 +51,7 @@ impl Default for AppState {
     }
 }
 
-/// The per-user app-data directory Tauri uses for bundle id `app.esploro`.
+/// The per-user app-data directory for bundle id `app.esploro`.
 pub fn app_data_dir() -> Result<PathBuf, AppError> {
     if let Ok(override_dir) = std::env::var("ESPLORO_APP_DATA_DIR") {
         return Ok(PathBuf::from(override_dir));

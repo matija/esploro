@@ -312,10 +312,10 @@ fn operator_context_start(
     let lower = word.to_lowercase();
     if lower == "is" || lower == "not" {
         let mut op_start = word_start;
-        if let Some((prev, prev_start)) = trailing_word(&text[..op_start]) {
-            if prev.eq_ignore_ascii_case("is") {
-                op_start = prev_start;
-            }
+        if let Some((prev, prev_start)) = trailing_word(&text[..op_start])
+            && prev.eq_ignore_ascii_case("is")
+        {
+            op_start = prev_start;
         }
         let (col_word, _) = trailing_word(&text[..op_start])?;
         if column_match(columns, col_word).is_some() {
@@ -381,7 +381,7 @@ fn operator_matches(typed: &str) -> Option<Vec<SuggestItem>> {
     if matches.is_empty() {
         return None;
     }
-    matches.sort_by(|a, b| b.0.cmp(&a.0));
+    matches.sort_by_key(|a| std::cmp::Reverse(a.0));
     Some(
         matches
             .into_iter()
@@ -413,7 +413,7 @@ fn logical_matches(typed: &str) -> Option<Vec<SuggestItem>> {
     if matches.is_empty() {
         return None;
     }
-    matches.sort_by(|a, b| b.0.cmp(&a.0));
+    matches.sort_by_key(|a| std::cmp::Reverse(a.0));
     Some(
         matches
             .into_iter()
@@ -495,13 +495,10 @@ pub fn suggestions(
     }
     let (token_start, token_end, typed) = token_span(text, caret);
     let prefix = text[..token_start].trim_end();
-    let ends_with_column = if prefix.is_empty() {
-        true
-    } else if prefix.ends_with('(') || prefix.ends_with(',') {
-        true
-    } else {
-        trailing_word(prefix).is_some_and(|(word, _)| is_logical_word(word))
-    };
+    let ends_with_column = prefix.is_empty()
+        || prefix.ends_with('(')
+        || prefix.ends_with(',')
+        || trailing_word(prefix).is_some_and(|(word, _)| is_logical_word(word));
     if ends_with_column {
         if columns.is_empty() {
             return None;
@@ -868,11 +865,11 @@ pub fn normalize(input: &str, columns: &[ResultColumn], driver: &DbDriver) -> St
                     quote_string(&content)
                 };
             }
-            TokenKind::Atom => {
-                if !should_keep_bare_value(&tokens[value_index].text, Some(&column.data_type)) {
-                    let quoted = quote_string(&tokens[value_index].text);
-                    tokens[value_index].text = quoted;
-                }
+            TokenKind::Atom
+                if !should_keep_bare_value(&tokens[value_index].text, Some(&column.data_type)) =>
+            {
+                let quoted = quote_string(&tokens[value_index].text);
+                tokens[value_index].text = quoted;
             }
             _ => {}
         }

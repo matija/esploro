@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Bumps the project version in every place that drives a release:
+# Bumps the project version in every release source:
 #   - package.json + package-lock.json
-#   - src-tauri/tauri.conf.json
-#   - src-tauri/Cargo.toml + Cargo.lock
+#   - crates/esploro-app/Cargo.toml + crates/esploro-core/Cargo.toml
+#   - Cargo.lock
 # Usage: ./build/bump.sh 0.7.0
 #
-# After running, review the diff, commit, then run build/release.sh.
+# After running, review the diff, commit, push, then run build/release.sh.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -26,25 +26,20 @@ echo "==> $CURRENT -> $VERSION"
 
 npm version "$VERSION" --no-git-tag-version --allow-same-version >/dev/null
 
-# Replace only the top-level "version" string; don't reformat the rest of the file.
-VERSION="$VERSION" perl -i -0pe '
-  s/("version"\s*:\s*)"[^"]*"/$1"$ENV{VERSION}"/
-' src-tauri/tauri.conf.json
-
-# Replace the version line inside the [package] section only.
-# Uses `...` (not `..`) so the end pattern is only checked starting next line.
-VERSION="$VERSION" perl -i -pe '
-  if (/^\[package\]/.../^\[/) {
-    s/^version\s*=\s*"[^"]*"/version = "$ENV{VERSION}"/;
-  }
-' src-tauri/Cargo.toml
+for manifest in crates/esploro-app/Cargo.toml crates/esploro-core/Cargo.toml; do
+  VERSION="$VERSION" perl -i -pe '
+    if (/^\[package\]/.../^\[/) {
+      s/^version\s*=\s*"[^"]*"/version = "$ENV{VERSION}"/;
+    }
+  ' "$manifest"
+done
 
 VERSION="$VERSION" perl -i -0pe '
-  s/(name = "esploro"\nversion = ")[^"]*"/$1$ENV{VERSION}"/g
+  s/(name = "esploro-(?:app|core)"\nversion = ")[^"]*"/$1$ENV{VERSION}"/g
 ' Cargo.lock
 
 echo
 git diff --stat package.json package-lock.json \
-  src-tauri/tauri.conf.json src-tauri/Cargo.toml Cargo.lock 2>/dev/null || true
+  crates/esploro-app/Cargo.toml crates/esploro-core/Cargo.toml Cargo.lock 2>/dev/null || true
 echo
-echo "Review the diff, commit, then run build/release.sh"
+echo "Review the diff, commit, push, then run build/release.sh"

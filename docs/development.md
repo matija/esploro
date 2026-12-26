@@ -2,28 +2,45 @@
 
 ## Local verification
 
-Run these commands from the repository root:
+Run from the repository root:
 
 ```sh
-npm ci
-npm run verify
+make verify
 ```
 
-The verification suite runs TypeScript checks, ESLint, and frontend tests.
-
-It includes automated Settings and MCP Activity interface tests. To run those tests separately:
+This runs `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --locked`. Use isolated app data while developing:
 
 ```sh
-npm test -- src/features/settings/McpSettings.test.tsx src/features/settings/McpActivitySettings.test.tsx
+ESPLORO_APP_DATA_DIR=/tmp/esploro-dev make dev
 ```
 
-These tests cover listener controls, profile grants, confirmed token replacement, secret-safe errors, activity display, and degraded history controls.
+`make dev` runs the Rune binary. The welcome screen includes **Atelier Demo**, a mock database for exploring the schema tree, table viewer, filters, edits, queries, and roles without a database connection.
+
+## Scenes and snapshots
+
+Scenes render the shell in fixed states for visual checks:
+
+```sh
+cargo run -p esploro-app -- --scene demo --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene dark-demo --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene table --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene filter --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene suggest --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene query --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene form --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene settings --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene table --tree /tmp/esploro-tree.json
+```
+
+Headless tests live in `crates/esploro-app/src/headless_tests.rs`. Run one with `cargo test -p esploro-app --lib <name>`.
+
+## Packaging
+
+`build/mac-app.sh` builds `dist/Esploro.app` from the Rune binary. It ad-hoc signs unless `SIGN_IDENTITY` names a Developer ID certificate. Set `NOTARIZE=1` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, and `APPLE_API_ISSUER` to notarize the zip beside the bundle. `build/bump.sh` updates every version source, and `build/release-all.sh` builds, notarizes, and publishes both architectures.
 
 ## MCP acceptance tests
 
-On macOS, install Node.js, Rust, Xcode Command Line Tools, and Docker with Compose support.
-
-If the Docker daemon is running, run:
+Install Node.js, Rust, Xcode Command Line Tools, and Docker with Compose support. Install the pinned MCP SDK client with `npm ci`, then run:
 
 ```sh
 npm run verify:mcp
@@ -31,15 +48,15 @@ npm run verify:mcp
 
 The command creates disposable PostgreSQL 17, MySQL 8.4, and MariaDB 11.4 containers with dummy credentials. It does not provision a host VM.
 
-The suite runs locked Cargo dependency resolution, formatting, Clippy, Rust tests, `npm run verify`, and `git diff --check`. It also builds the native app without updater artifacts.
+The suite runs formatting, Clippy, Rust tests, the `integration-db` acceptance suite, and `git diff --check`. It also builds `dist/Esploro.app` without signing or notarization.
 
 The system client in `tools/mcp/verify-client.mjs` uses the pinned TypeScript MCP SDK with both transports. The HTTP case covers negotiation, discovery, grants, pagination, queries, errors, cancellation, and token replacement.
 
-The stdio case starts a test-only executable using the configuration copied by the automated Settings test. The executable runs the production stdio loop with temporary profiles and fixture passwords. The case inspects schemas and queries all three engines. It checks for password disclosure and verifies that denied and unknown profiles return the same error. It also checks that revoking a grant cancels a blocked PostgreSQL query on the server and that disabling MCP denies further work.
+The stdio case starts the test-only `mcp_stdio_fixture` example with a temporary profile configuration and fixture passwords. It inspects schemas and queries all three engines, checks for password disclosure, and verifies that denied and unknown profiles return the same error. It also checks that revoking a grant cancels a blocked PostgreSQL query on the server and that disabling MCP denies further work.
 
 Missing databases fail the command. The command removes its containers and database volumes on success or failure. The test verifies that the SDK child exits and the fixture listener closes.
 
-The native app is `target/release/bundle/macos/Esploro.app`. This local build does not require an updater signing key.
+The native app is `dist/Esploro.app`; the build does not require an updater signing key.
 
 ## MCP behavior and client setup
 
@@ -49,7 +66,7 @@ In **Settings → MCP**, grant individual Connection profiles before enabling ac
 
 Token replacement stops MCP work before saving a fresh token in Keychain. Success invalidates the old token on new and existing HTTP connections. Replace every agent configuration afterward. If persistence fails, the previous token remains valid and the listener stays stopped. Settings reports the resulting state.
 
-Supported clients use Streamable HTTP with an `Authorization: Bearer` header at `http://127.0.0.1:19482/mcp`. Esploro negotiates protocol version `2025-06-18`. The Settings configuration and an SDK example appear in the [MCP reference](../src-tauri/src/mcp/README.md).
+Supported clients use Streamable HTTP with an `Authorization: Bearer` header at `http://127.0.0.1:19482/mcp`. Esploro negotiates protocol version `2025-06-18`. The Settings configuration and an SDK example appear in the [MCP reference](mcp.md).
 
 For stdio, grant profiles in **Settings → MCP** and select **Enable MCP** and **Allow local MCP launch**. Copy the local configuration into the client and quit Esploro. The client starts the executable with `mcp --stdio` and discovers profiles with `list_connections`. Esploro opens each database connection when a tool needs it.
 
@@ -69,7 +86,7 @@ Read-only access does not prevent disclosure to an agent or its cloud provider. 
 
 ## Manual release review
 
-Human native interaction belongs to release review and does not gate implementation tasks. Automated interface tests do not establish manual native acceptance.
+Human native interaction belongs to release review and does not gate implementation tasks. Automated tests do not establish manual native acceptance.
 
 Before release, review these items in the native release candidate:
 
@@ -92,18 +109,3 @@ For stdio, use an authorized signed candidate and a disposable database on Apple
 6. Restore the test Keychain state and close both processes.
 
 Record the candidate version, signing identity, macOS version, architecture, prompts, and query result. Record the missing prerequisite for any architecture that remains pending.
-
-## Rune app
-
-The Rune migration builds with Rust 1.99.1 from the workspace root:
-
-```sh
-cargo test -p esploro-core --lib
-cargo test -p esploro-app --lib
-cargo clippy -p esploro-app -p esploro-core --all-targets -- -D warnings
-cargo run -p esploro-app -- --scene table --snap /tmp/esploro.png
-```
-
-Use `ESPLORO_APP_DATA_DIR=/tmp/esploro-dev` to keep local runs away from installed app
-data. Packaging uses `build/mac-app-rune.sh`. See [rune-migration.md](rune-migration.md)
-for the architecture and the parity gaps that remain before replacing Tauri.

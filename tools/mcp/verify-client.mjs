@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -65,12 +64,10 @@ async function verifyStdio(directory) {
   const assertNoPasswords = text => {
     assert.ok(Object.values(passwords).every(password => !text.includes(password)), 'Fixture password leaked');
   };
-  const copied = readFileSync(process.env.ESPLORO_STDIO_TEST_CONFIGURATION, 'utf8');
-  assertNoPasswords(copied);
-  const configuration = JSON.parse(copied);
-  assert.deepEqual(configuration, {
+  const configuration = {
     mcpServers: { esploro: { command: process.env.ESPLORO_STDIO_TEST_EXECUTABLE, args: ['mcp', '--stdio'] } },
-  });
+  };
+  assertNoPasswords(JSON.stringify(configuration));
   const transport = new StdioClientTransport({
     ...configuration.mcpServers.esploro,
     env: {

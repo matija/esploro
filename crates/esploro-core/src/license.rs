@@ -236,7 +236,7 @@ async fn compute_status(directory: &Path, banner_dismissed: bool) -> LicenseStat
 }
 
 // ---------------------------------------------------------------------------
-// Tauri commands
+// License operations
 // ---------------------------------------------------------------------------
 pub async fn get_license_status(
     directory: &Path,
