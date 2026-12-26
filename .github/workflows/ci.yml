@@ -5,6 +5,10 @@ on:
     branches: [main, rune-migration]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   check:
@@ -72,3 +76,10 @@ jobs:
       - name: Dependency cooldown (npm + cargo)
         continue-on-error: true
         run: npm run deps:check
+
+  release:
+    needs: check
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/release.yml

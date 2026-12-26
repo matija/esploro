@@ -6,8 +6,6 @@ set -euo pipefail
 #   - crates/esploro-app/Cargo.toml + crates/esploro-core/Cargo.toml
 #   - Cargo.lock
 # Usage: ./build/bump.sh 0.7.0
-#
-# After running, review the diff, commit, push, then run build/release.sh.
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -42,4 +40,4 @@ echo
 git diff --stat package.json package-lock.json \
   crates/esploro-app/Cargo.toml crates/esploro-core/Cargo.toml Cargo.lock 2>/dev/null || true
 echo
-echo "Review the diff, commit, push, then run build/release.sh"
+echo "Review the diff, then commit the bump and push it to main."

@@ -38,7 +38,7 @@ Headless tests live in `crates/esploro-app/src/headless_tests.rs`. Run one with 
 
 ## Packaging
 
-`build/mac-app.sh` builds `dist/Esploro.app` from the Rune binary. It ad-hoc signs unless `SIGN_IDENTITY` names a Developer ID certificate. Set `NOTARIZE=1` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, and `APPLE_API_ISSUER` to notarize the zip beside the bundle. `build/bump.sh` updates every version source, and `build/release-all.sh` builds, notarizes, and publishes both architectures.
+`build/mac-app.sh` builds `dist/Esploro.app` from the Rune binary. It ad-hoc signs unless `SIGN_IDENTITY` names a Developer ID certificate. Set `NOTARIZE=1` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, and `APPLE_API_ISSUER` to notarize the zip beside the bundle. For releases, GitHub Actions and `make release` use the same scripts to build and publish both architectures. See the [release setup](../README.md#release).
 
 Each release publishes:
 

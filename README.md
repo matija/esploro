@@ -58,28 +58,54 @@ Run `make dev` to start the app with the built-in Atelier Demo database, and `ma
 
 ## Release
 
-From the app root, run `make release` (`build/release-all.sh`) to build,
-notarize, and publish Apple Silicon and Intel DMGs. It then updates and pushes
-the Homebrew cask in `../homebrew-tap` and the download links in
-`../esploro.web`. GitHub Actions deploys the website. Both checkouts must be
-clean and match their remote default branches. Both macOS Rust targets must be
-installed.
+Run `./build/bump.sh <version>`, then commit the bump and push it to `main`.
+After CI passes, GitHub Actions builds and notarizes the Apple Silicon and
+Intel packages. It publishes both together under the version tag, such as
+`0.13.1`. The release includes updates for current Rune installs and older
+Tauri installs. Ordinary pushes and prerelease versions such as `0.13.1-rc.1`
+do not publish a release.
 
-To change the version, run `./build/bump.sh <version>`, then commit and push
-the bump before releasing. The existing signing environment and the Tauri
-signing key at `~/.tauri/esploro.key` are required so older Tauri installs keep
-receiving updates; the scripts publish Tauri-compatible update assets alongside
-the Rune app updater archive.
+### Configure GitHub Actions
 
-If the tap or website update fails, fix the error and retry with
-`npm run release:tap` or `npm run release:website` without rebuilding the app.
-If a push failed, push the commit from that checkout first. If the tap step
-failed, also run the website step after the tap update succeeds.
+In **Settings → Environments**, create an environment named `release`.
+Restrict deployments to the `main` branch. Add these environment secrets:
 
-The tap requires the latest published release on `matija/esploro` to use the
-app version as its tag. For custom repositories or tags, use the separate
-`build/release.sh` and `build/release-intel.sh` commands. `RELEASE_TAG` also
-applies to standalone website updates.
+| Secret | Value |
+| --- | --- |
+| `APPLE_CERTIFICATE_BASE64` | Base64 text of the `.p12` export of your **Developer ID Application** certificate and its private key. Use `base64 -i certificate.p12 \| tr -d '\n'` on macOS. |
+| `APPLE_CERTIFICATE_PASSWORD` | Password for the `.p12` export. |
+| `APPLE_SIGNING_IDENTITY` | Full identity name from `security find-identity -v -p codesigning`. |
+| `APPLE_API_KEY` | App Store Connect key ID. |
+| `APPLE_API_KEY_P8` | Full text of the App Store Connect `.p8` key, including its header and footer. |
+| `APPLE_API_ISSUER` | App Store Connect issuer ID. |
+| `TAURI_SIGNING_PRIVATE_KEY` | Full text of the existing Tauri updater key, usually `~/.tauri/esploro.key`. |
+| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | Tauri updater key password, if it has one. |
+
+Use the existing Tauri key. Older installs only accept updates signed with that
+key. Do not store local paths as secrets. The runner creates temporary files
+and sets `APPLE_API_KEY_PATH` and `TAURI_SIGNING_PRIVATE_KEY_PATH` itself.
+
+If a release fails, fix the error and rerun the failed jobs. To release the
+current unpublished version without another bump, use **Actions → CI → Run
+workflow** on `main`. The workflow never replaces a published release. If an
+interrupted upload leaves a draft for that version, remove the draft before
+you retry. If your agent bumps the version from another GitHub Actions workflow
+using `GITHUB_TOKEN`, use a manual dispatch or an explicit workflow dispatch.
+Pushes made with that token do not start a push workflow.
+
+### Update the Homebrew tap and website
+
+After GitHub publishes the release, run `npm run release:tap` and then
+`npm run release:website` from a checkout at the released version. Use clean
+checkouts of `../homebrew-tap` and `../esploro.web` on their default branches.
+GitHub Actions deploys the website after the script pushes the update.
+
+If you need to publish from your Mac instead of CI, run `make release` after
+pushing the bump. Install both macOS Rust targets and configure the local
+certificate and signing environment. Use `APPLE_API_KEY_PATH` for the local
+`.p8` file and `TAURI_SIGNING_PRIVATE_KEY_PATH` if the Tauri key is not at
+`~/.tauri/esploro.key`. This command also updates the tap and website.
+Do not run the local release and the GitHub workflow for the same version.
 
 ## License
 
