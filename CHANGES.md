@@ -1,5 +1,15 @@
 # Changes
 
+## 0.13.0
+
+- Replaced the Tauri 2 + React app with a native Rust binary drawn with Rune, sharing the `esploro-core` backend.
+- Adopted native macOS UI patterns: system fonts, transparent title bar with centered traffic lights, sidebar search, native context menus and alerts, native scroll bars, and system appearance.
+- Added a SQL-highlighted WHERE bar with column, operator, and keyword completion, operator badges, and value normalization.
+- Added multi-select row deletion with Shift range and Cmd toggle selection.
+- Redesigned the command palette and settings with keyboard navigation, grouped native controls, switches, steppers, and segmented options.
+- Added in-app self-updates verified with Apple Developer ID signatures, plus Tauri-compatible update assets so existing Tauri installs update to the Rune app.
+- Preserved existing app data, Keychain credentials, MCP settings, roles, saved queries, and license compatibility.
+
 ## 0.10.1
 
 - Bind cached database sessions to saved profiles and invalidate them after profile updates.
