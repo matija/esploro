@@ -76,7 +76,7 @@ macOS uses system sans and mono families (`system-ui`, `ui-monospace`) so the ap
 - **Toolbar controls**: borderless filled fields and quiet icon buttons with hover/press fills; primary actions use accent fill with a subtle press scale.
 - **Sidebar**: live search filtering connections, schema objects, and saved queries; selected rows use accent alpha tint rather than opaque gray; active tree rows match the open table.
 - **Tabs**: active tab joins the content surface; inactive tabs sit on the sidebar surface. Right-click closes a tab or others.
-- **Data grid**: dense 26px rows, 28px header, tabular numerals, sticky header and gutter, type badges, enum chips, NULL/boolean/number coloring, selection ring, inline editor, context menu for copy/delete.
+- **Data grid**: dense 26px rows, 28px header, tabular numerals, sticky header and gutter, type badges, enum chips, NULL/boolean/number coloring, row selection with Shift range and Cmd toggle plus a selection action bar for multi-row delete, selection ring, inline editor, context menu for copy/delete.
 - **WHERE bar**: SQL-highlighted single-line editor with operator badges, column/operator/keyword completion, and normalization on apply.
 - **Query editor**: SQL syntax highlighting, line numbers, active line, word wrap, save/save-as, run, virtualized result grids.
 - **Context menus**: native popup menus with SF Symbols where available, panel fill, consistent padding and separators.

@@ -3,7 +3,7 @@ use crate::icons::{Icon, icon_el};
 use crate::theme;
 use crate::ui::{Ui, ghost_button, icon_button};
 use crate::where_clause::{self, SuggestKind, Suggestions};
-use crate::{Confirm, ConfirmAction, Esploro, GridTarget, TableView};
+use crate::{Esploro, GridTarget, TableView};
 use rune::{Align, Color, Cx, El, Key, KeyEvent, Side, TextHighlight, Tx, col, el, row, text};
 use rune_kit::{CodeEditor, ScrollBar};
 
@@ -278,6 +278,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         } else {
             let prefix = view.key.clone();
             body = body.child(grid_ui::view(s, ui, GridTarget::Table(tab_id), &prefix));
+            if !view.selected_rows.is_empty() {
+                body = body.child(selection_bar(ui, tab_id, view.selected_rows.len()));
+            }
 
             let start = view.page * view.page_size + 1;
             let end = view.page * view.page_size + data.rows.len() as u32;
@@ -308,7 +311,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 )
                 .child(el().grow(1.0));
 
-            if let Some(row_index) = view.selected_row {
+            if view.selected_rows.is_empty()
+                && let Some(row_index) = view.selected_row
+            {
                 footer = footer
                     .child(
                         ghost_button(ui, format!("table-copy-json-{tab_id}"), "Copy JSON")
@@ -344,16 +349,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                     .child(
                         ghost_button(ui, format!("table-delete-row-{tab_id}"), "Delete Row")
                             .on_press(move |s: &mut Esploro| {
-                                s.ask(Confirm {
-                                    title: "Delete row?".into(),
-                                    detail: "This deletes the selected row from the table.".into(),
-                                    action: ConfirmAction::DeleteRow {
-                                        tab_id,
-                                        schema: String::new(),
-                                        table: String::new(),
-                                        row: row_index,
-                                    },
-                                });
+                                s.ask_delete_rows(tab_id, vec![row_index]);
                             }),
                     );
             }
@@ -419,6 +415,58 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .h_full()
         .child(toolbar)
         .child(body)
+}
+
+fn selection_bar(ui: &Ui, tab_id: u64, count: usize) -> El {
+    let p = ui.p;
+    let noun = if count == 1 { "row" } else { "rows" };
+    row()
+        .key(format!("table-selection-bar-{tab_id}"))
+        .w_full()
+        .h(36.0)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .fill(p.accent.alpha(0.06))
+        .border_sides([1.0, 0.0, 0.0, 0.0], p.accent.alpha(0.35))
+        .child(
+            text(format!("{count} {noun} selected"))
+                .font(theme::label())
+                .color(p.text),
+        )
+        .child(el().grow(1.0))
+        .child(
+            ghost_button(ui, format!("table-clear-selection-{tab_id}"), "Clear")
+                .on_press(move |s: &mut Esploro| s.clear_row_selection(tab_id)),
+        )
+        .child(
+            el().key(format!("table-delete-selected-{tab_id}"))
+                .role("button")
+                .label("Delete selected rows")
+                .help("Delete selected rows")
+                .focusable(true)
+                .press_on_return()
+                .cursor(rune::Cursor::Pointer)
+                .h(28.0)
+                .px(10.0)
+                .center()
+                .radius(7.0)
+                .fill(p.danger)
+                .hover_fill(p.danger.mix(p.bg, 0.12))
+                .press_fill(p.danger.mix(p.bg, 0.2))
+                .press_scale(0.97)
+                .on_press(move |s: &mut Esploro| {
+                    let rows = table_for(s, tab_id)
+                        .map(|view| view.selected_rows.iter().copied().collect())
+                        .unwrap_or_default();
+                    s.ask_delete_rows(tab_id, rows);
+                })
+                .child(
+                    text("Delete selected")
+                        .font(theme::label())
+                        .color(p.inverse),
+                ),
+        )
 }
 
 fn empty_state(ui: &Ui, icon: Icon, title: &str, detail: &str) -> El {

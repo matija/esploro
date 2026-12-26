@@ -83,7 +83,7 @@ MCP runs in the desktop app over HTTP or in a separate process over stdio. Both 
 
 ## Table viewer
 
-The table viewer pages data with LIMIT/OFFSET and a probe row, supports sorting, raw WHERE filters, WHERE autocompletion, cell edits with primary-key or ctid conditions, row deletes, and JSON/CSV copy. The grid is virtualized and draws a sticky header, row-number gutter, type badges, enum chips, NULL/boolean/number coloring, and an inline editor.
+The table viewer pages data with LIMIT/OFFSET and a probe row, supports sorting, raw WHERE filters, WHERE autocompletion, cell edits with primary-key or ctid conditions, row selection (Shift range, Cmd toggle) with multi-row delete, and JSON/CSV copy. The grid is virtualized and draws a sticky header, row-number gutter, type badges, enum chips, NULL/boolean/number coloring, and an inline editor.
 
 Drivers return typed cells, clip large values at 256 KiB, and enforce a 32 MiB page payload budget. Those limits apply to table output; drivers can still allocate more memory while fetching. Deep offsets and exact counts can be expensive.
 

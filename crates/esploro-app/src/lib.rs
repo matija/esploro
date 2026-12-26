@@ -12,7 +12,7 @@ mod theme;
 mod ui;
 mod where_clause;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -165,6 +165,8 @@ pub struct TableView {
     pub error: Option<String>,
     pub generation: u64,
     pub selected_row: Option<usize>,
+    pub selected_rows: BTreeSet<usize>,
+    pub row_anchor: Option<usize>,
     pub pending_edit: Option<(usize, usize, CellValue)>,
     pub selected_cell: Option<(usize, usize)>,
     pub editing_cell: Option<(usize, usize)>,
@@ -193,6 +195,8 @@ impl TableView {
             error: None,
             generation: 0,
             selected_row: None,
+            selected_rows: BTreeSet::new(),
+            row_anchor: None,
             pending_edit: None,
             selected_cell: None,
             editing_cell: None,
@@ -357,18 +361,17 @@ pub struct Toast {
     pub error: bool,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum RowSelect {
+    Only,
+    Range,
+    Toggle,
+}
+
 pub enum ConfirmAction {
     DeleteConnection(String, String),
-    DeleteRow {
-        tab_id: u64,
-        schema: String,
-        table: String,
-        row: usize,
-    },
-    DropRole {
-        tab_id: u64,
-        name: String,
-    },
+    DeleteRow { tab_id: u64, rows: Vec<usize> },
+    DropRole { tab_id: u64, name: String },
     DeleteSavedQuery(String),
     ReplaceMcpToken,
 }
@@ -381,9 +384,15 @@ pub struct Confirm {
 
 impl Confirm {
     pub fn action_label(&self) -> &'static str {
-        match self.action {
+        match &self.action {
             ConfirmAction::DeleteConnection(..) | ConfirmAction::DeleteSavedQuery(_) => "Delete",
-            ConfirmAction::DeleteRow { .. } => "Delete Row",
+            ConfirmAction::DeleteRow { rows, .. } => {
+                if rows.len() > 1 {
+                    "Delete Rows"
+                } else {
+                    "Delete Row"
+                }
+            }
             ConfirmAction::DropRole { .. } => "Drop Role",
             ConfirmAction::ReplaceMcpToken => "Replace Token",
         }
@@ -611,6 +620,134 @@ impl Esploro {
                 }
             }
         }
+    }
+
+    pub fn select_rows(&mut self, tab_id: u64, row: usize, mode: RowSelect) {
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return;
+        };
+        let Some(row_count) = view.data.as_ref().map(|data| data.rows.len()) else {
+            return;
+        };
+        if row >= row_count {
+            return;
+        }
+        match mode {
+            RowSelect::Only => {
+                view.selected_rows.clear();
+                view.selected_rows.insert(row);
+                view.row_anchor = Some(row);
+            }
+            RowSelect::Range => {
+                let anchor = view.row_anchor.unwrap_or(row);
+                let (lo, hi) = if anchor <= row {
+                    (anchor, row)
+                } else {
+                    (row, anchor)
+                };
+                for index in lo..=hi {
+                    view.selected_rows.insert(index);
+                }
+                if view.row_anchor.is_none() {
+                    view.row_anchor = Some(row);
+                }
+            }
+            RowSelect::Toggle => {
+                if !view.selected_rows.remove(&row) {
+                    view.selected_rows.insert(row);
+                }
+                view.row_anchor = Some(row);
+            }
+        }
+    }
+
+    pub fn clear_row_selection(&mut self, tab_id: u64) {
+        if let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        {
+            view.selected_rows.clear();
+            view.row_anchor = None;
+        }
+    }
+
+    pub fn grid_row_selected(&self, target: GridTarget, row: usize) -> bool {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .is_some_and(|view| view.selected_rows.contains(&row)),
+            GridTarget::Result(..) => self
+                .grid_selected(target)
+                .is_some_and(|(selected_row, _)| selected_row == row),
+        }
+    }
+
+    pub fn table_delete_rows_at(&self, tab_id: u64, row: usize) -> Vec<usize> {
+        self.tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table())
+            .map(|view| {
+                if !view.selected_rows.is_empty() && view.selected_rows.contains(&row) {
+                    view.selected_rows.iter().copied().collect()
+                } else {
+                    vec![row]
+                }
+            })
+            .unwrap_or_else(|| vec![row])
+    }
+
+    pub fn ask_delete_rows(&mut self, tab_id: u64, mut rows: Vec<usize>) {
+        rows.sort_unstable();
+        rows.dedup();
+        if rows.is_empty() {
+            return;
+        }
+        let Some(view) = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table())
+        else {
+            return;
+        };
+        let count = rows.len();
+        let schema = view.schema.clone();
+        let table = view.table.clone();
+        let has_pending = view
+            .pending_edit
+            .as_ref()
+            .is_some_and(|(row, _, _)| rows.contains(row));
+        let title = if count == 1 {
+            "Delete row?".to_string()
+        } else {
+            format!("Delete {count} rows?")
+        };
+        let detail = if count == 1 {
+            "This deletes the selected row from the table.".to_string()
+        } else {
+            format!("Permanently delete {count} selected rows from {schema}.{table}?")
+        };
+        let detail = if has_pending {
+            format!("{detail} Unsaved edits on selected rows will be discarded.")
+        } else {
+            detail
+        };
+        self.ask(Confirm {
+            title,
+            detail,
+            action: ConfirmAction::DeleteRow { tab_id, rows },
+        });
     }
 
     pub fn grid_begin_edit(&mut self, target: GridTarget, row: usize, col: usize) -> bool {
@@ -1590,6 +1727,8 @@ impl Esploro {
             let table = view.table.clone();
             view.loading = false;
             view.error = None;
+            view.selected_rows.clear();
+            view.row_anchor = None;
             let result = self
                 .demo
                 .as_ref()
@@ -1617,6 +1756,8 @@ impl Esploro {
         let Some(view) = tab.table_mut() else { return };
         view.loading = true;
         view.error = None;
+        view.selected_rows.clear();
+        view.row_anchor = None;
         view.generation += 1;
         let generation = view.generation;
         let request = view.request();
@@ -1843,7 +1984,7 @@ impl Esploro {
         });
     }
 
-    pub fn delete_table_row(&mut self, tab_id: u64, row: usize) {
+    pub fn delete_table_rows(&mut self, tab_id: u64, rows: &[usize]) {
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1859,36 +2000,44 @@ impl Esploro {
         let Some(data) = view.data.as_ref() else {
             return;
         };
-        let pk_conditions: Vec<PkCondition> = data
-            .columns
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| c.is_primary_key)
-            .filter_map(|(i, c)| {
-                data.rows
-                    .get(row)
-                    .and_then(|r| r.get(i))
-                    .and_then(|v| v.display_opt())
-                    .map(|v| PkCondition {
-                        column: c.name.clone(),
-                        value: v,
-                    })
-            })
-            .collect();
-        let ctid = data.ctids.get(row).cloned().flatten();
-        if pk_conditions.is_empty() && ctid.is_none() {
+        let mut requests = Vec::new();
+        for &row in rows {
+            let pk_conditions: Vec<PkCondition> = data
+                .columns
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| c.is_primary_key)
+                .filter_map(|(i, c)| {
+                    data.rows
+                        .get(row)
+                        .and_then(|r| r.get(i))
+                        .and_then(|v| v.display_opt())
+                        .map(|v| PkCondition {
+                            column: c.name.clone(),
+                            value: v,
+                        })
+                })
+                .collect();
+            let ctid = data.ctids.get(row).cloned().flatten();
+            if pk_conditions.is_empty() && ctid.is_none() {
+                continue;
+            }
+            requests.push(DeleteRowRequest {
+                pk_conditions,
+                ctid,
+            });
+        }
+        if requests.is_empty() {
             self.toast("Cannot delete: no primary key or ctid", true);
             return;
         }
+        let count = requests.len();
         let schema = view.schema.clone();
         let table = view.table.clone();
         let request = DeleteRowsRequest {
             schema,
             table,
-            rows: vec![DeleteRowRequest {
-                pk_conditions,
-                ctid,
-            }],
+            rows: requests,
         };
         let is_demo = self.session.as_ref().is_some_and(|s| s.demo);
         if is_demo {
@@ -1901,8 +2050,16 @@ impl Esploro {
                 Ok(results) => {
                     if let Some(err) = results.iter().find_map(|r| r.error.clone()) {
                         self.toast(format!("Delete failed: {err}"), true);
+                        self.load_table(tab_id);
                     } else {
-                        self.toast("Row deleted", false);
+                        self.toast(
+                            if count == 1 {
+                                "Row deleted".to_string()
+                            } else {
+                                format!("{count} rows deleted")
+                            },
+                            false,
+                        );
                         self.load_table(tab_id);
                     }
                 }
@@ -1917,8 +2074,16 @@ impl Esploro {
                 Ok(results) => {
                     if let Some(err) = results.iter().find_map(|r| r.error.clone()) {
                         s.toast(format!("Delete failed: {err}"), true);
+                        s.load_table(tab_id);
                     } else {
-                        s.toast("Row deleted", false);
+                        s.toast(
+                            if count == 1 {
+                                "Row deleted".to_string()
+                            } else {
+                                format!("{count} rows deleted")
+                            },
+                            false,
+                        );
                         s.load_table(tab_id);
                     }
                 }

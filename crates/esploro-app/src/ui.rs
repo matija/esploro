@@ -1898,13 +1898,8 @@ impl Esploro {
                     }
                 });
             }
-            ConfirmAction::DeleteRow {
-                tab_id,
-                schema: _,
-                table: _,
-                row,
-            } => {
-                self.delete_table_row(tab_id, row);
+            ConfirmAction::DeleteRow { tab_id, rows } => {
+                self.delete_table_rows(tab_id, &rows);
             }
             ConfirmAction::DropRole { tab_id, name } => {
                 self.drop_role(tab_id, name);

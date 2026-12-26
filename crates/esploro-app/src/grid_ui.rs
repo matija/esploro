@@ -1,14 +1,14 @@
 use esploro_core::data::{CellValue, ResultColumn};
 use rune::{
-    Color, Cursor, El, GrowthSpec, PointerPress, PopupItem, PopupMenu, TextStyle, Tx, col, el, row,
-    text, text_input,
+    Color, Cursor, El, GrowthSpec, Mods, PointerPress, PopupItem, PopupMenu, TextStyle, Tx, col,
+    el, row, text, text_input,
 };
 use rune_kit::ScrollBar;
 
 use crate::icons::{Icon, icon_el};
 use crate::theme::{self, Palette};
 use crate::ui::Ui;
-use crate::{Confirm, ConfirmAction, Esploro};
+use crate::{Esploro, RowSelect};
 
 pub const ROW_H: f32 = 26.0;
 pub const HEAD_H: f32 = 28.0;
@@ -377,41 +377,71 @@ fn row_view(
     };
     let selected = s.grid_selected(target);
     let editing = s.grid_editing(target);
-    let row_selected = selected.is_some_and(|(r, _)| r == row_index);
+    let row_selected = s.grid_row_selected(target, row_index);
     let mut line = row()
         .key(format!("{prefix}-row-{row_index}"))
         .w(total)
         .h(ROW_H)
         .fill(if row_selected {
-            p.accent.alpha(0.055)
+            p.accent.alpha(if p.dark { 0.16 } else { 0.10 })
         } else {
             Color::TRANSPARENT
         })
         .hover_fill(p.hover);
 
-    line = line.child(
-        row()
-            .w(GUTTER_W)
-            .h(ROW_H)
-            .pr(8.0)
-            .justify_end()
-            .center_y()
-            .sticky_left(0.0)
-            .fill(if row_selected {
-                p.bg.mix(p.accent, 0.08)
-            } else {
-                p.bg
+    let mut gutter = row()
+        .key(format!("{prefix}-row-select-{row_index}"))
+        .w(GUTTER_W)
+        .h(ROW_H)
+        .pr(8.0)
+        .justify_end()
+        .center_y()
+        .sticky_left(0.0)
+        .fill(if row_selected {
+            p.accent.alpha(if p.dark { 0.22 } else { 0.16 })
+        } else {
+            p.bg
+        })
+        .border_sides([0.0, hair, 0.0, 0.0], p.separator);
+    if matches!(target, crate::GridTarget::Table(_)) {
+        gutter = gutter
+            .role("button")
+            .label(format!("Select row {}", row_index + 1))
+            .help("Click to select row (⇧ range, ⌘ toggle)")
+            .cursor(Cursor::Pointer)
+            .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                if let crate::GridTarget::Table(tab_id) = target {
+                    s.select_rows(tab_id, row_index, RowSelect::Only);
+                    tx.instant();
+                }
             })
-            .border_sides([0.0, hair, 0.0, 0.0], p.separator)
-            .child(
-                text((row_index + 1).to_string())
-                    .font(theme::mono_data(11.0))
-                    .color(if row_selected {
-                        p.accent
-                    } else {
-                        p.text_tertiary
-                    }),
-            ),
+            .on_press_with(Mods::SHIFT, move |s: &mut Esploro, tx: &mut Tx| {
+                if let crate::GridTarget::Table(tab_id) = target {
+                    s.select_rows(tab_id, row_index, RowSelect::Range);
+                    tx.instant();
+                }
+            })
+            .on_press_with(Mods::CMD, move |s: &mut Esploro, tx: &mut Tx| {
+                if let crate::GridTarget::Table(tab_id) = target {
+                    s.select_rows(tab_id, row_index, RowSelect::Toggle);
+                    tx.instant();
+                }
+            });
+    }
+    line = line.child(
+        gutter.child(
+            text((row_index + 1).to_string())
+                .font(if row_selected {
+                    theme::mono_medium(11.0)
+                } else {
+                    theme::mono_data(11.0)
+                })
+                .color(if row_selected {
+                    p.accent
+                } else {
+                    p.text_tertiary
+                }),
+        ),
     );
 
     for (col_index, column) in columns.iter().enumerate() {
@@ -477,6 +507,9 @@ fn row_view(
             cell_el = cell_el
                 .cursor(Cursor::Pointer)
                 .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                    if let crate::GridTarget::Table(tab_id) = target {
+                        s.clear_row_selection(tab_id);
+                    }
                     if tx.press_clicks() == 2 && matches!(target, crate::GridTarget::Table(_)) {
                         s.grid_select(target, row_index, col_index);
                         s.grid_begin_edit(target, row_index, col_index);
@@ -484,6 +517,18 @@ fn row_view(
                         s.grid_select(target, row_index, col_index);
                     }
                     tx.instant();
+                })
+                .on_press_with(Mods::SHIFT, move |s: &mut Esploro, tx: &mut Tx| {
+                    if let crate::GridTarget::Table(tab_id) = target {
+                        s.select_rows(tab_id, row_index, RowSelect::Range);
+                        tx.instant();
+                    }
+                })
+                .on_press_with(Mods::CMD, move |s: &mut Esploro, tx: &mut Tx| {
+                    if let crate::GridTarget::Table(tab_id) = target {
+                        s.select_rows(tab_id, row_index, RowSelect::Toggle);
+                        tx.instant();
+                    }
                 })
                 .on_secondary_press(move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
                     tx.popup_menu(cell_menu(target), at, move |s: &mut Esploro, picked, tx| {
@@ -515,17 +560,8 @@ fn row_view(
                             }
                             Some("delete-row") => {
                                 if let crate::GridTarget::Table(tab_id) = target {
-                                    s.ask(Confirm {
-                                        title: "Delete row?".into(),
-                                        detail: "This deletes the selected row from the table."
-                                            .into(),
-                                        action: ConfirmAction::DeleteRow {
-                                            tab_id,
-                                            schema: String::new(),
-                                            table: String::new(),
-                                            row: row_index,
-                                        },
-                                    });
+                                    let rows = s.table_delete_rows_at(tab_id, row_index);
+                                    s.ask_delete_rows(tab_id, rows);
                                 }
                             }
                             _ => {}

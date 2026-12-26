@@ -1,5 +1,5 @@
 use crate::ui;
-use crate::{ConfirmAction, Esploro, GridTarget, SettingsSection};
+use crate::{ConfirmAction, Esploro, GridTarget, RowSelect, SettingsSection};
 use rune::{Env, Runtime};
 use std::path::PathBuf;
 
@@ -557,4 +557,105 @@ fn table_where_suggestion_click_and_escape() {
     let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
     assert_eq!(view.where_input.text, "");
     assert_eq!(view.raw_where, "");
+}
+
+#[test]
+fn demo_multi_select_rows_and_delete_selected() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        s.tabs.clear();
+        s.active = 0;
+        s.open_table("shop".into(), "orders".into());
+        tx.instant();
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let tab_id = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.table().is_some())
+        .unwrap()
+        .id;
+    let prefix = rt
+        .state
+        .tabs
+        .iter()
+        .find_map(|t| t.table())
+        .unwrap()
+        .key
+        .clone();
+    click(&mut rt, &format!("{prefix}-row-select-1"));
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(
+        view.selected_rows.iter().copied().collect::<Vec<_>>(),
+        vec![1]
+    );
+    assert!(rt.find(&format!("table-selection-bar-{tab_id}")).is_some());
+    rt.update(|s, tx| {
+        s.select_rows(tab_id, 3, RowSelect::Range);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(
+        view.selected_rows.iter().copied().collect::<Vec<_>>(),
+        vec![1, 2, 3]
+    );
+    click(&mut rt, &format!("table-delete-selected-{tab_id}"));
+    let confirm = rt.state.confirm.as_ref().expect("confirm dialog");
+    match &confirm.action {
+        ConfirmAction::DeleteRow { rows, .. } => assert_eq!(rows, &vec![1, 2, 3]),
+        _ => panic!("expected delete rows confirmation"),
+    }
+    click(&mut rt, "confirm-ok");
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.data.as_ref().unwrap().rows.len(), 117);
+    assert!(view.selected_rows.is_empty());
+    assert!(rt.find(&format!("table-selection-bar-{tab_id}")).is_none());
+}
+
+#[test]
+fn plain_cell_click_clears_row_selection() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        s.tabs.clear();
+        s.active = 0;
+        s.open_table("shop".into(), "orders".into());
+        tx.instant();
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let tab_id = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.table().is_some())
+        .unwrap()
+        .id;
+    let prefix = rt
+        .state
+        .tabs
+        .iter()
+        .find_map(|t| t.table())
+        .unwrap()
+        .key
+        .clone();
+    click(&mut rt, &format!("{prefix}-row-select-2"));
+    assert!(
+        !rt.state
+            .tabs
+            .iter()
+            .find_map(|t| t.table())
+            .unwrap()
+            .selected_rows
+            .is_empty()
+    );
+    click(&mut rt, &format!("{prefix}-cell-0-1"));
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert!(view.selected_rows.is_empty());
+    assert_eq!(view.selected_cell, Some((0, 1)));
+    let _ = tab_id;
 }
