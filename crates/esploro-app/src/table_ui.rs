@@ -61,6 +61,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                     .vpad(0.0)
             })
             .collect();
+    let where_line_px = theme::mono_data(12.0).line_px();
+    let where_pad_y = ((28.0 - where_line_px) / 2.0).max(0.0);
     let where_editor = CodeEditor::new(&view.where_input)
         .key(format!("table-where-{tab_id}"))
         .label("Filter with WHERE")
@@ -75,7 +77,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .indent_with_tab(false)
         .auto_close_pairs(true)
         .placeholder("WHERE …")
-        .padding(6.0, 3.0)
+        .padding(6.0, where_pad_y)
         .height(28.0)
         .plain()
         .text_highlights(where_highlights)
