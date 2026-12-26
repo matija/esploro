@@ -76,7 +76,7 @@ impl Default for UiGridConfig {
     }
 }
 
-pub(super) fn default_ui_preferences() -> UiPreferences {
+pub fn default_ui_preferences() -> UiPreferences {
     UiPreferences {
         ui: UiPreferenceUi {
             theme: DEFAULT_UI_THEME.to_string(),
@@ -165,7 +165,7 @@ fn normalize_grid_page_size(value: u16) -> u16 {
     }
 }
 
-pub(super) fn normalize_ui_preferences(preferences: UiPreferences) -> UiPreferences {
+pub fn normalize_ui_preferences(preferences: UiPreferences) -> UiPreferences {
     UiPreferences {
         ui: UiPreferenceUi {
             theme: normalize_theme(&preferences.ui.theme),
@@ -200,7 +200,7 @@ pub(super) fn normalize_ui_preferences(preferences: UiPreferences) -> UiPreferen
     }
 }
 
-pub(super) fn preferences_from_json(root: &Value) -> UiPreferences {
+pub fn preferences_from_json(root: &Value) -> UiPreferences {
     let defaults = default_ui_preferences();
     let ui = root.get("ui").and_then(Value::as_object);
     let editor = root.get("editor").and_then(Value::as_object);

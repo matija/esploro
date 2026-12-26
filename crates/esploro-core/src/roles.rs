@@ -11,7 +11,7 @@ use self::sql_builders::{
     format_unknown_table_privilege_sql, RoleOptions,
 };
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleSummary {
     pub name: String,
@@ -26,21 +26,21 @@ pub struct RoleSummary {
     pub valid_until: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleMembers {
     pub member_of: Vec<String>,
     pub members: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleDependent {
     pub kind: String,
     pub name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateRoleRequest {
     pub name: String,
@@ -66,7 +66,7 @@ pub struct CreateRoleRequest {
     pub password: Option<String>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct AlterRoleRequest {
     #[serde(default)]
@@ -101,7 +101,7 @@ pub struct MembershipOp {
     pub member: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct MembershipResult {
     pub op: String,
@@ -110,7 +110,7 @@ pub struct MembershipResult {
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleTableGrant {
     pub schema: String,
@@ -118,14 +118,14 @@ pub struct RoleTableGrant {
     pub privileges: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RoleSchemaGrant {
     pub schema: String,
     pub privileges: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct RolePrivileges {
     pub table_grants: Vec<RoleTableGrant>,
@@ -142,14 +142,14 @@ pub struct PrivilegeOp {
     pub privilege: String,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct PrivilegeResult {
     pub sql: String,
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TableGrantee {
     pub grantee: String,
@@ -686,14 +686,14 @@ pub async fn manage_table_privileges(
 
 // ─── list_schema_privileges ───────────────────────────────────────────────────
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaGrantee {
     pub grantee: String,
     pub privileges: Vec<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct SchemaInfo {
     pub owner: String,

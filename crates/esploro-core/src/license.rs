@@ -10,11 +10,9 @@ mod dodo;
 mod ui_preferences;
 
 pub use self::dodo::revalidate_license_background;
-pub use self::ui_preferences::{UiPreferenceEditor, UiPreferenceUi, UiPreferences};
+pub use self::ui_preferences::{UiPreferenceEditor, UiPreferenceUi, UiPreferences, default_ui_preferences};
 
-use self::ui_preferences::{
-    default_ui_preferences, normalize_ui_preferences, preferences_from_json,
-};
+use self::ui_preferences::{normalize_ui_preferences, preferences_from_json};
 
 const CUSTOMER_PORTAL_URL: &str =
     "https://customer.dodopayments.com/login/bus_0Nd287Njbj0coK51YHj55";

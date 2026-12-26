@@ -16,8 +16,8 @@ pub use tools::ToolState;
 pub mod stdio;
 pub mod transport;
 
-pub(crate) const POLICY_FILE: &str = "mcp_policy.json";
-pub(crate) const ACTIVITY_FILE: &str = "mcp_activity.json";
+pub const POLICY_FILE: &str = "mcp_policy.json";
+pub const ACTIVITY_FILE: &str = "mcp_activity.json";
 
 use sqlparser::ast::{Expr, Query, SetExpr, Statement, TableFactor, Visit, Visitor};
 use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect};

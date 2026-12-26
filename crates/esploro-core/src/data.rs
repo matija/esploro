@@ -107,7 +107,7 @@ pub enum SortDirection {
     Desc,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TableQueryResult {
     pub columns: Vec<ResultColumn>,
@@ -166,7 +166,7 @@ pub struct DeleteRowsRequest {
     pub rows: Vec<DeleteRowRequest>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct DeleteRowResult {
     pub sql: String,
@@ -187,14 +187,14 @@ pub struct InsertRowsRequest {
     pub rows: Vec<NewRowValues>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct InsertRowResult {
     pub sql: String,
     pub error: Option<String>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TableCountResult {
     pub count: i64,
@@ -400,7 +400,7 @@ pub async fn preview_insert_rows_sql(
 
 // ─── execute_sql ─────────────────────────────────────────────────────────────
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryResult {
     pub columns: Vec<ResultColumn>,
@@ -410,7 +410,7 @@ pub struct QueryResult {
     pub error: Option<QueryError>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct QueryError {
     pub message: String,

@@ -1,32 +1,1714 @@
-use rune::tok::{self, type_};
-use rune::{AppSpec, Cx, El, col, row, text};
+#![allow(dead_code)]
 
-struct State {
-    sidebar: bool,
+mod connections_ui;
+mod query_ui;
+mod roles_ui;
+mod settings_ui;
+mod table_ui;
+mod theme;
+mod ui;
+
+use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::{Arc, OnceLock};
+
+use esploro_core::data::{
+    CellValue, ColumnFilter, DeleteRowRequest, DeleteRowsRequest, FilterOperator, NewRowValues,
+    PkCondition, QueryResult, RowChange, ColumnChange, SortDirection, TableCountResult,
+    TableQueryRequest, TableQueryResult, UpdateRowsRequest,
+};
+use esploro_core::license::{LicenseStatus, UiPreferences};
+use esploro_core::mcp::activity::{Activity, ActivityStore};
+use esploro_core::mcp::lifecycle::{McpHost, McpLifecycle, McpStatus};
+use esploro_core::mcp::policy::{McpPolicy, PolicyStore};
+use esploro_core::roles::RoleSummary;
+use esploro_core::saved_queries::SavedQuery;
+use esploro_core::schema::{ColumnDef, SchemaObjects};
+use esploro_core::{AppError, ConnectionInput, ConnectionProfile, DbDriver, SslMode};
+use rune::{AppHandle, AppSpec, Cx, El, PopupMenuRequest, TextEdit, Tx};
+use rune_kit::{GridEditState, TableState};
+
+pub struct Session {
+    pub id: String,
+    pub connection_id: String,
+    pub database: String,
+    pub driver: DbDriver,
+    pub label: String,
 }
 
-impl Default for State {
-    fn default() -> Self {
-        Self { sidebar: true }
+pub struct ConnectionForm {
+    pub editing_id: Option<String>,
+    pub name: TextEdit,
+    pub host: TextEdit,
+    pub port: TextEdit,
+    pub socket: TextEdit,
+    pub database: TextEdit,
+    pub username: TextEdit,
+    pub password: TextEdit,
+    pub driver: DbDriver,
+    pub ssl_mode: SslMode,
+    pub folder: TextEdit,
+    pub testing: bool,
+    pub saving: bool,
+    pub error: Option<String>,
+    pub result: Option<String>,
+}
+
+impl ConnectionForm {
+    pub fn new(profile: Option<&ConnectionProfile>, password: Option<&str>) -> Self {
+        let mut f = Self {
+            editing_id: profile.map(|p| p.id.clone()),
+            name: TextEdit::default(),
+            host: TextEdit::default(),
+            port: TextEdit::default(),
+            socket: TextEdit::default(),
+            database: TextEdit::default(),
+            username: TextEdit::default(),
+            password: TextEdit::default(),
+            driver: DbDriver::Postgres,
+            ssl_mode: SslMode::Prefer,
+            folder: TextEdit::default(),
+            testing: false,
+            saving: false,
+            error: None,
+            result: None,
+        };
+        f.host.replace_text("localhost");
+        f.port.replace_text("5432");
+        if let Some(p) = profile {
+            f.name.replace_text(&p.display_name);
+            f.host.replace_text(p.host.as_deref().unwrap_or(""));
+            f.port.replace_text(&p.port.to_string());
+            f.socket.replace_text(p.socket_path.as_deref().unwrap_or(""));
+            f.database.replace_text(&p.database);
+            f.username.replace_text(&p.username);
+            f.driver = p.driver.clone();
+            f.ssl_mode = p.ssl_mode.clone();
+            f.folder.replace_text(p.folder.as_deref().unwrap_or(""));
+            if let Some(pwd) = password {
+                f.password.replace_text(pwd);
+            }
+        }
+        f
+    }
+
+    pub fn input(&self) -> ConnectionInput {
+        let host = self.host.text.trim();
+        let socket = self.socket.text.trim();
+        ConnectionInput {
+            display_name: self.name.text.trim().to_string(),
+            color: None,
+            folder: (!self.folder.text.trim().is_empty()).then(|| self.folder.text.trim().to_string()),
+            driver: self.driver.clone(),
+            host: (!host.is_empty()).then(|| host.to_string()),
+            port: self.port.text.trim().parse().unwrap_or_else(|_| self.driver.default_port()),
+            socket_path: (!socket.is_empty()).then(|| socket.to_string()),
+            database: self.database.text.trim().to_string(),
+            username: self.username.text.trim().to_string(),
+            ssl_mode: self.ssl_mode.clone(),
+            pool_max_connections: 0,
+        }
     }
 }
 
-fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(cx.system_dark());
-    row()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(
-            col()
-                .px(24.0)
-                .py(24.0)
-                .gap(8.0)
-                .child(text("Esploro").font(type_::TITLE).color(t.text))
-                .child(text(if s.sidebar { "Sidebar visible" } else { "Sidebar hidden" }).color(t.text)),
-        )
+trait DriverDefaults {
+    fn default_port(&self) -> u16;
+}
+
+impl DriverDefaults for DbDriver {
+    fn default_port(&self) -> u16 {
+        match self {
+            DbDriver::Postgres => 5432,
+            DbDriver::Mysql => 3306,
+        }
+    }
+}
+
+#[derive(Default)]
+pub struct TreeState {
+    pub schemas: Vec<String>,
+    pub objects: HashMap<String, SchemaObjects>,
+    pub columns: HashMap<(String, String), Vec<ColumnDef>>,
+    pub expanded: HashSet<String>,
+    pub loading: HashSet<String>,
+    pub error: Option<String>,
+}
+
+pub struct TableView {
+    pub database: String,
+    pub schema: String,
+    pub table: String,
+    pub data: Option<TableQueryResult>,
+    pub count: Option<TableCountResult>,
+    pub page: u32,
+    pub page_size: u32,
+    pub sort_column: Option<String>,
+    pub sort_direction: Option<SortDirection>,
+    pub raw_where: String,
+    pub where_input: TextEdit,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub generation: u64,
+    pub grid: GridEditState,
+    pub selected_row: Option<usize>,
+    pub pending_edit: Option<(usize, usize, CellValue)>,
+}
+
+impl TableView {
+    pub fn new(database: String, schema: String, table: String, key: String) -> Self {
+        Self {
+            database,
+            schema,
+            table,
+            data: None,
+            count: None,
+            page: 0,
+            page_size: 200,
+            sort_column: None,
+            sort_direction: None,
+            raw_where: String::new(),
+            where_input: TextEdit::default(),
+            loading: false,
+            error: None,
+            generation: 0,
+            grid: GridEditState::new().key(key),
+            selected_row: None,
+            pending_edit: None,
+        }
+    }
+
+    pub fn request(&self) -> TableQueryRequest {
+        TableQueryRequest {
+            database: self.database.clone(),
+            schema: self.schema.clone(),
+            table: self.table.clone(),
+            filters: Vec::<ColumnFilter>::new(),
+            sort_column: self.sort_column.clone(),
+            sort_direction: self.sort_direction.clone(),
+            page: self.page,
+            page_size: self.page_size,
+            raw_where: (!self.raw_where.trim().is_empty()).then(|| self.raw_where.clone()),
+        }
+    }
+}
+
+pub struct QueryResultView {
+    pub result: QueryResult,
+    pub table: TableState,
+}
+
+pub struct QueryView {
+    pub title: String,
+    pub sql: TextEdit,
+    pub name_input: TextEdit,
+    pub results: Vec<QueryResultView>,
+    pub error: Option<String>,
+    pub running: bool,
+    pub generation: u64,
+    pub saved_id: Option<String>,
+}
+
+impl QueryView {
+    pub fn new(title: impl Into<String>) -> Self {
+        let title = title.into();
+        let mut name_input = TextEdit::default();
+        name_input.replace_text(&title);
+        Self {
+            title,
+            sql: TextEdit::default(),
+            name_input,
+            results: Vec::new(),
+            error: None,
+            running: false,
+            generation: 0,
+            saved_id: None,
+        }
+    }
+}
+
+pub struct RolesView {
+    pub roles: Vec<RoleSummary>,
+    pub selected: Option<String>,
+    pub members: Option<esploro_core::roles::RoleMembers>,
+    pub privileges: Option<esploro_core::roles::RolePrivileges>,
+    pub loading: bool,
+    pub error: Option<String>,
+    pub creating: bool,
+    pub new_name: TextEdit,
+    pub new_password: TextEdit,
+    pub new_login: bool,
+    pub confirm_drop: Option<String>,
+}
+
+impl Default for RolesView {
+    fn default() -> Self {
+        Self {
+            roles: Vec::new(),
+            selected: None,
+            members: None,
+            privileges: None,
+            loading: false,
+            error: None,
+            creating: false,
+            new_name: TextEdit::default(),
+            new_password: TextEdit::default(),
+            new_login: true,
+            confirm_drop: None,
+        }
+    }
+}
+
+pub enum TabKind {
+    Welcome,
+    Table(TableView),
+    Query(QueryView),
+    Roles(RolesView),
+    Settings,
+}
+
+pub struct Tab {
+    pub id: u64,
+    pub title: String,
+    pub kind: TabKind,
+}
+
+impl Tab {
+    pub fn query(&self) -> Option<&QueryView> {
+        match &self.kind {
+            TabKind::Query(q) => Some(q),
+            _ => None,
+        }
+    }
+    pub fn query_mut(&mut self) -> Option<&mut QueryView> {
+        match &mut self.kind {
+            TabKind::Query(q) => Some(q),
+            _ => None,
+        }
+    }
+    pub fn table(&self) -> Option<&TableView> {
+        match &self.kind {
+            TabKind::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn table_mut(&mut self) -> Option<&mut TableView> {
+        match &mut self.kind {
+            TabKind::Table(t) => Some(t),
+            _ => None,
+        }
+    }
+    pub fn roles(&self) -> Option<&RolesView> {
+        match &self.kind {
+            TabKind::Roles(r) => Some(r),
+            _ => None,
+        }
+    }
+    pub fn roles_mut(&mut self) -> Option<&mut RolesView> {
+        match &mut self.kind {
+            TabKind::Roles(r) => Some(r),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SettingsSection {
+    Appearance,
+    Editor,
+    DataGrid,
+    Mcp,
+    McpActivity,
+    License,
+    About,
+}
+
+pub struct Toast {
+    pub message: String,
+    pub error: bool,
+}
+
+pub enum ConfirmAction {
+    DeleteConnection(String, String),
+    DeleteRow {
+        tab_id: u64,
+        schema: String,
+        table: String,
+        row: usize,
+    },
+    DropRole {
+        tab_id: u64,
+        name: String,
+    },
+    DeleteSavedQuery(String),
+    ReplaceMcpToken,
+}
+
+pub struct Confirm {
+    pub title: String,
+    pub detail: String,
+    pub action: ConfirmAction,
+}
+
+pub struct Esploro {
+    pub dir: PathBuf,
+    pub core: Arc<esploro_core::AppState>,
+    pub rt: Option<tokio::runtime::Handle>,
+    pub handle: Option<AppHandle<Esploro>>,
+    pub mcp: Arc<McpLifecycle>,
+    pub mcp_host: Arc<McpHost>,
+    pub policy: Arc<PolicyStore>,
+    pub activity: Arc<ActivityStore>,
+    pub dark: bool,
+    pub sidebar: bool,
+    pub connections: Vec<ConnectionProfile>,
+    pub form: Option<ConnectionForm>,
+    pub session: Option<Session>,
+    pub tree: TreeState,
+    pub tabs: Vec<Tab>,
+    pub active: usize,
+    pub next_id: u64,
+    pub settings_section: SettingsSection,
+    pub prefs: UiPreferences,
+    pub license: Option<LicenseStatus>,
+    pub license_key: TextEdit,
+    pub mcp_policy: McpPolicy,
+    pub mcp_status: McpStatus,
+    pub mcp_token: Option<String>,
+    pub mcp_activity: Vec<Activity>,
+    pub mcp_history_degraded: bool,
+    pub saved_queries: Vec<SavedQuery>,
+    pub toast: Option<Toast>,
+    pub confirm: Option<Confirm>,
+    pub menu: Option<PopupMenuRequest>,
+    pub connecting: bool,
+}
+
+impl Default for Esploro {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+pub fn runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .thread_name("esploro-worker")
+            .build()
+            .expect("tokio runtime")
+    })
+}
+
+impl Esploro {
+    pub fn new() -> Self {
+        let dir = esploro_core::app_data_dir().unwrap_or_else(|_| PathBuf::from("."));
+        let _ = esploro_core::ensure_dir(&dir);
+        let core = Arc::new(esploro_core::AppState::default());
+        let policy = Arc::new(PolicyStore::open(dir.join(esploro_core::mcp::POLICY_FILE)));
+        let activity = Arc::new(ActivityStore::open(dir.join(esploro_core::mcp::ACTIVITY_FILE)));
+        let mcp_policy = policy.get();
+        let mcp_host = Arc::new(McpHost {
+            directory: dir.clone(),
+            policy: policy.clone(),
+            activity: activity.clone(),
+            sessions: core.sessions.clone(),
+            password: Arc::new(esploro_core::connections::lookup_password),
+        });
+        let mut state = Self {
+            dir,
+            core,
+            rt: None,
+            handle: None,
+            mcp: Arc::new(McpLifecycle::default()),
+            mcp_host,
+            policy,
+            activity,
+            dark: false,
+            sidebar: true,
+            connections: Vec::new(),
+            form: None,
+            session: None,
+            tree: TreeState::default(),
+            tabs: Vec::new(),
+            active: 0,
+            next_id: 1,
+            settings_section: SettingsSection::Mcp,
+            prefs: esploro_core::license::default_ui_preferences(),
+            license: None,
+            license_key: TextEdit::default(),
+            mcp_policy,
+            mcp_status: McpStatus::Stopped,
+            mcp_token: None,
+            mcp_activity: Vec::new(),
+            mcp_history_degraded: false,
+            saved_queries: Vec::new(),
+            toast: None,
+            confirm: None,
+            menu: None,
+            connecting: false,
+        };
+        state.open_welcome();
+        state
+    }
+
+    pub fn init() -> Self {
+        Self::new()
+    }
+
+    pub fn spawn<Fut, A>(&self, fut: Fut)
+    where
+        Fut: std::future::Future<Output = A> + Send + 'static,
+        A: FnOnce(&mut Esploro) + Send + 'static,
+    {
+        let (Some(rt), Some(handle)) = (self.rt.clone(), self.handle.clone()) else {
+            return;
+        };
+        rt.spawn(async move {
+            let apply = fut.await;
+            handle.update(move |s: &mut Esploro, tx: &mut Tx| {
+                apply(s);
+                tx.instant();
+            });
+        });
+    }
+
+    pub fn new_tab(&mut self, title: impl Into<String>, kind: TabKind) -> u64 {
+        let id = self.next_id;
+        self.next_id += 1;
+        self.tabs.push(Tab {
+            id,
+            title: title.into(),
+            kind,
+        });
+        self.active = self.tabs.len() - 1;
+        id
+    }
+
+    pub fn open_welcome(&mut self) {
+        if let Some(index) = self.tabs.iter().position(|t| matches!(t.kind, TabKind::Welcome)) {
+            self.active = index;
+            return;
+        }
+        self.new_tab("Welcome", TabKind::Welcome);
+    }
+
+    pub fn open_settings(&mut self) {
+        if let Some(index) = self.tabs.iter().position(|t| matches!(t.kind, TabKind::Settings)) {
+            self.active = index;
+            return;
+        }
+        self.new_tab("Settings", TabKind::Settings);
+    }
+
+    pub fn open_roles(&mut self) {
+        if let Some(index) = self.tabs.iter().position(|t| matches!(t.kind, TabKind::Roles(_))) {
+            self.active = index;
+            return;
+        }
+        let id = self.new_tab("Roles", TabKind::Roles(RolesView::default()));
+        self.refresh_roles(id);
+    }
+
+    pub fn open_query_tab(&mut self, title: impl Into<String>, sql: Option<&str>, saved_id: Option<String>) {
+        let title = title.into();
+        let mut query = QueryView::new(title.clone());
+        if let Some(sql) = sql {
+            query.sql.replace_text(sql);
+        }
+        query.saved_id = saved_id;
+        self.new_tab(title, TabKind::Query(query));
+    }
+
+    pub fn toast(&mut self, message: impl Into<String>, error: bool) {
+        self.toast = Some(Toast {
+            message: message.into(),
+            error,
+        });
+    }
+
+    fn start_async(&mut self, handle: &AppHandle<Esploro>) {
+        self.handle = Some(handle.clone());
+        self.rt = Some(runtime().handle().clone());
+        self.refresh_connections();
+        self.refresh_prefs();
+        self.refresh_license();
+        self.refresh_mcp_policy();
+        self.refresh_mcp_activity();
+        self.refresh_saved_queries();
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        let handle2 = handle.clone();
+        runtime().spawn(async move {
+            mcp.start(&host).await;
+            let status = mcp.status().await;
+            let token = mcp.token().await.ok();
+            handle2.update(move |s: &mut Esploro, tx: &mut Tx| {
+                s.mcp_status = status;
+                s.mcp_token = token;
+                tx.instant();
+            });
+        });
+        let handle3 = handle.clone();
+        runtime().spawn(async move {
+            loop {
+                let _ = esploro_core::license::revalidate_license_background().await;
+                let h = handle3.clone();
+                h.update(|s: &mut Esploro, tx: &mut Tx| {
+                    s.refresh_license();
+                    tx.instant();
+                });
+                tokio::time::sleep(std::time::Duration::from_secs(24 * 60 * 60)).await;
+            }
+        });
+    }
+
+    pub fn refresh_connections(&self) {
+        let dir = self.dir.clone();
+        self.spawn(async move {
+            let result = esploro_core::connections::list_connections(&dir).await;
+            move |s: &mut Esploro| match result {
+                Ok(connections) => s.connections = connections,
+                Err(e) => s.toast(format!("Could not load connections: {e}"), true),
+            }
+        });
+    }
+
+    pub fn refresh_prefs(&self) {
+        let dir = self.dir.clone();
+        self.spawn(async move {
+            let result = esploro_core::license::get_ui_preferences(&dir).await;
+            move |s: &mut Esploro| {
+                if let Ok(prefs) = result {
+                    s.dark = prefs.ui.theme == "dark" || prefs.ui.theme == "tairiki-dark";
+                    s.prefs = prefs;
+                }
+            }
+        });
+    }
+
+    pub fn refresh_license(&self) {
+        let dir = self.dir.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::license::get_license_status(&dir, &core).await;
+            move |s: &mut Esploro| {
+                if let Ok(status) = result {
+                    s.license = Some(status);
+                }
+            }
+        });
+    }
+
+    pub fn refresh_mcp_policy(&mut self) {
+        self.mcp_policy = self.policy.get();
+        let policy = self.policy.clone();
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        self.spawn(async move {
+            let policy_now = policy.get();
+            let status_now = mcp.status().await;
+            let token_now = mcp.token().await.ok();
+            let _ = host;
+            move |s: &mut Esploro| {
+                s.mcp_policy = policy_now;
+                s.mcp_status = status_now;
+                s.mcp_token = token_now;
+            }
+        });
+    }
+
+    pub fn set_mcp_enabled(&mut self, enabled: bool) {
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        self.spawn(async move {
+            let result = mcp.set_enabled(&host, enabled).await;
+            let policy = host.policy.get();
+            let status = mcp.status().await;
+            let token = mcp.token().await.ok();
+            move |s: &mut Esploro| {
+                s.mcp_policy = policy;
+                s.mcp_status = status;
+                s.mcp_token = token;
+                if let Err(e) = result {
+                    s.toast(format!("MCP update failed: {e}"), true);
+                }
+            }
+        });
+    }
+
+    pub fn set_mcp_grants(&mut self, grants: Vec<String>) {
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        self.mcp_policy.permitted_connection_ids = grants.clone();
+        self.spawn(async move {
+            let result = mcp.set_grants(&host, grants).await;
+            let policy = host.policy.get();
+            let status = mcp.status().await;
+            let token = mcp.token().await.ok();
+            move |s: &mut Esploro| {
+                s.mcp_policy = policy;
+                s.mcp_status = status;
+                s.mcp_token = token;
+                if let Err(e) = result {
+                    s.toast(format!("MCP update failed: {e}"), true);
+                }
+            }
+        });
+    }
+
+    pub fn set_mcp_local_launch(&mut self, enabled: bool) {
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        self.mcp_policy.local_launch_enabled = enabled;
+        self.spawn(async move {
+            let result = mcp.set_local_launch_enabled(&host, enabled).await;
+            let policy = host.policy.get();
+            move |s: &mut Esploro| {
+                s.mcp_policy = policy;
+                if let Err(e) = result {
+                    s.toast(format!("MCP update failed: {e}"), true);
+                }
+            }
+        });
+    }
+
+    pub fn retry_mcp(&mut self) {
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        self.mcp_status = McpStatus::Starting;
+        self.spawn(async move {
+            let _ = mcp.retry(&host).await;
+            let status = mcp.status().await;
+            let token = mcp.token().await.ok();
+            move |s: &mut Esploro| {
+                s.mcp_status = status;
+                s.mcp_token = token;
+            }
+        });
+    }
+
+    pub fn replace_mcp_token(&mut self) {
+        let mcp = self.mcp.clone();
+        let host = self.mcp_host.clone();
+        self.spawn(async move {
+            let result = mcp.replace_token(&host).await;
+            let status = mcp.status().await;
+            let token = mcp.token().await.ok();
+            move |s: &mut Esploro| {
+                s.mcp_status = status;
+                s.mcp_token = token;
+                match result {
+                    Ok(()) => s.toast("MCP token replaced", false),
+                    Err(e) => s.toast(e, true),
+                }
+            }
+        });
+    }
+
+    pub fn dismiss_license_banner(&mut self) {
+        let core = self.core.clone();
+        self.spawn(async move {
+            let _ = esploro_core::license::dismiss_license_banner(&core).await;
+            let dismissed = false;
+            let _ = dismissed;
+            move |s: &mut Esploro| {
+                if let Some(status) = s.license.as_mut() {
+                    status.banner_visible = false;
+                }
+            }
+        });
+    }
+
+    pub fn answer_usage_dialog(&mut self, answer: &'static str) {
+        let dir = self.dir.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result =
+                esploro_core::license::answer_usage_dialog(&dir, &core, answer.to_string()).await;
+            move |s: &mut Esploro| {
+                if let Ok(status) = result {
+                    s.license = Some(status);
+                }
+            }
+        });
+    }
+
+    pub fn clear_mcp_activity(&mut self) {
+        let activity = self.activity.clone();
+        self.spawn(async move {
+            let result = activity.clear();
+            let history = activity.history();
+            let degraded = activity.degraded();
+            move |s: &mut Esploro| {
+                s.mcp_activity = history;
+                s.mcp_history_degraded = degraded;
+                if let Err(e) = result {
+                    s.toast(format!("Could not clear history: {e}"), true);
+                }
+            }
+        });
+    }
+
+    pub fn retry_mcp_history(&mut self) {
+        let activity = self.activity.clone();
+        self.spawn(async move {
+            let result = activity.retry();
+            let degraded = activity.degraded();
+            move |s: &mut Esploro| {
+                s.mcp_history_degraded = degraded;
+                if let Err(e) = result {
+                    s.toast(format!("History storage unavailable: {e}"), true);
+                }
+            }
+        });
+    }
+
+    pub fn activate_license(&mut self) {
+        let key = self.license_key.text.clone();
+        if key.trim().is_empty() {
+            return;
+        }
+        let dir = self.dir.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::license::activate_license(&dir, &core, key).await;
+            move |s: &mut Esploro| match result {
+                Ok(status) => {
+                    s.license = Some(status);
+                    s.license_key.replace_text("");
+                    s.toast("License activated", false);
+                }
+                Err(e) => s.toast(e.to_string(), true),
+            }
+        });
+    }
+
+    pub fn deactivate_license(&mut self) {
+        let dir = self.dir.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::license::deactivate_license(&dir, &core).await;
+            move |s: &mut Esploro| {
+                if let Ok(status) = result {
+                    s.license = Some(status);
+                    s.toast("License deactivated", false);
+                }
+            }
+        });
+    }
+
+    pub fn refresh_mcp_activity(&self) {
+        let activity = self.activity.clone();
+        self.spawn(async move {
+            let history = activity.history();
+            let degraded = activity.degraded();
+            move |s: &mut Esploro| {
+                s.mcp_activity = history;
+                s.mcp_history_degraded = degraded;
+            }
+        });
+    }
+
+    pub fn refresh_saved_queries(&self) {
+        let dir = self.dir.clone();
+        self.spawn(async move {
+            let result = esploro_core::saved_queries::list_saved_queries(&dir).await;
+            move |s: &mut Esploro| {
+                if let Ok(queries) = result {
+                    s.saved_queries = queries;
+                }
+            }
+        });
+    }
+
+    pub fn update_settings<F>(&mut self, change: F)
+    where
+        F: FnOnce(&mut UiPreferences),
+    {
+        change(&mut self.prefs);
+        let dir = self.dir.clone();
+        let prefs = self.prefs.clone();
+        self.spawn(async move {
+            let result = esploro_core::license::set_ui_preferences(&dir, prefs).await;
+            move |s: &mut Esploro| {
+                if let Err(e) = result {
+                    s.toast(format!("Could not save preferences: {e}"), true);
+                }
+            }
+        });
+    }
+
+    // ── connections ─────────────────────────────────────────────────────────
+
+    pub fn open_connection_form(&mut self, profile: Option<&ConnectionProfile>) {
+        self.form = Some(ConnectionForm::new(profile, None));
+        if let Some(p) = profile {
+            let id = p.id.clone();
+            let lookup_id = id.clone();
+            self.spawn(async move {
+                let password = tokio::task::spawn_blocking(move || {
+                    esploro_core::connections::lookup_password(&lookup_id)
+                })
+                .await
+                .ok()
+                .and_then(|r| r.ok());
+                move |s: &mut Esploro| {
+                    if let (Some(form), Some(password)) = (s.form.as_mut(), password) {
+                        if form.editing_id.as_deref() == Some(&id) {
+                            form.password.replace_text(&password);
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    pub fn test_form(&mut self) {
+        let Some(form) = self.form.as_mut() else { return };
+        let input = form.input();
+        let password = form.password.text.clone();
+        form.testing = true;
+        form.error = None;
+        form.result = None;
+        let dir = self.dir.clone();
+        self.spawn(async move {
+            let result = esploro_core::connections::test_connection(input, password).await;
+            let _ = dir;
+            move |s: &mut Esploro| {
+                if let Some(form) = s.form.as_mut() {
+                    form.testing = false;
+                    match result {
+                        Ok(ms) => form.result = Some(format!("Connected in {ms} ms")),
+                        Err(e) => form.error = Some(e.to_string()),
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn save_form(&mut self) {
+        let Some(form) = self.form.as_mut() else { return };
+        let input = form.input();
+        if input.display_name.is_empty() {
+            form.error = Some("Display name is required".into());
+            return;
+        }
+        let password = form.password.text.clone();
+        let editing_id = form.editing_id.clone();
+        form.saving = true;
+        form.error = None;
+        let dir = self.dir.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = if let Some(id) = editing_id {
+                esploro_core::connections::update_connection(
+                    &dir,
+                    id,
+                    input,
+                    (!password.is_empty()).then_some(password),
+                    &core,
+                )
+                .await
+                .map(|_| ())
+            } else {
+                esploro_core::connections::create_connection(&dir, input, password)
+                    .await
+                    .map(|_| ())
+            };
+            let connections = esploro_core::connections::list_connections(&dir).await.ok();
+            move |s: &mut Esploro| {
+                match result {
+                    Ok(()) => {
+                        s.form = None;
+                        if let Some(connections) = connections {
+                            s.connections = connections;
+                        }
+                        s.toast("Connection saved", false);
+                    }
+                    Err(e) => {
+                        if let Some(form) = s.form.as_mut() {
+                            form.saving = false;
+                            form.error = Some(e.to_string());
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn connect_profile(&mut self, id: String) {
+        let Some(profile) = self.connections.iter().find(|p| p.id == id).cloned() else {
+            return;
+        };
+        self.connecting = true;
+        let dir = self.dir.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::connections::connect(&dir, id, &core).await;
+            let (session, error) = match result {
+                Ok(session_id) => {
+                    let schemas = esploro_core::schema::list_schemas(
+                        session_id.clone(),
+                        profile.database.clone(),
+                        &core,
+                    )
+                    .await;
+                    (Some((session_id, schemas)), None)
+                }
+                Err(e) => (None, Some(e.to_string())),
+            };
+            move |s: &mut Esploro| {
+                s.connecting = false;
+                if let Some(msg) = error {
+                    s.toast(msg, true);
+                    return;
+                }
+                if let Some((session_id, schemas)) = session {
+                    if let Some(old) = s.session.take() {
+                        let core = s.core.clone();
+                        s.spawn(async move {
+                            let _ = esploro_core::connections::disconnect(old.id, &core).await;
+                            move |_: &mut Esploro| {}
+                        });
+                    }
+                    s.session = Some(Session {
+                        id: session_id,
+                        connection_id: profile.id.clone(),
+                        database: profile.database.clone(),
+                        driver: profile.driver.clone(),
+                        label: profile.display_name.clone(),
+                    });
+                    s.tree = TreeState::default();
+                    match schemas {
+                        Ok(list) => {
+                            s.tree.schemas = list;
+                            let default_schema = s
+                                .tree
+                                .schemas
+                                .iter()
+                                .find(|n| n.as_str() == "public")
+                                .cloned()
+                                .or_else(|| s.tree.schemas.first().cloned());
+                            if let Some(schema) = default_schema {
+                                s.toggle_schema(schema);
+                            }
+                        }
+                        Err(e) => s.tree.error = Some(e.to_string()),
+                    }
+                    s.toast(format!("Connected to {}", profile.display_name), false);
+                    s.open_query_tab("Query", None, None);
+                }
+            }
+        });
+    }
+
+    pub fn disconnect(&mut self) {
+        let Some(session) = self.session.take() else { return };
+        let core = self.core.clone();
+        self.spawn(async move {
+            let _ = esploro_core::connections::disconnect(session.id, &core).await;
+            move |s: &mut Esploro| {
+                s.tree = TreeState::default();
+                s.toast("Disconnected", false);
+            }
+        });
+    }
+
+    // ── schema tree ─────────────────────────────────────────────────────────
+
+    pub fn toggle_schema(&mut self, schema: String) {
+        let key = format!("s:{schema}");
+        if self.tree.expanded.remove(&key) {
+            return;
+        }
+        self.tree.expanded.insert(key);
+        let Some(session) = self.session.as_ref() else { return };
+        if self.tree.objects.contains_key(&schema) {
+            return;
+        }
+        let session_id = session.id.clone();
+        let database = session.database.clone();
+        let core = self.core.clone();
+        let s_key = schema.clone();
+        self.tree.loading.insert(format!("s:{schema}"));
+        self.spawn(async move {
+            let result = esploro_core::schema::list_objects(
+                session_id,
+                database,
+                s_key.clone(),
+                &core,
+            )
+            .await;
+            move |s: &mut Esploro| {
+                s.tree.loading.remove(&format!("s:{}", s_key));
+                match result {
+                    Ok(objects) => {
+                        s.tree.objects.insert(s_key, objects);
+                    }
+                    Err(e) => s.tree.error = Some(e.to_string()),
+                }
+            }
+        });
+    }
+
+    pub fn toggle_table_columns(&mut self, schema: String, table: String) {
+        let key = format!("t:{schema}.{table}");
+        if self.tree.expanded.remove(&key) {
+            return;
+        }
+        self.tree.expanded.insert(key.clone());
+        let Some(session) = self.session.as_ref() else { return };
+        if self.tree.columns.contains_key(&(schema.clone(), table.clone())) {
+            return;
+        }
+        let session_id = session.id.clone();
+        let database = session.database.clone();
+        let core = self.core.clone();
+        self.tree.loading.insert(key.clone());
+        self.spawn(async move {
+            let result = esploro_core::schema::list_columns(
+                session_id,
+                database,
+                schema.clone(),
+                table.clone(),
+                &core,
+            )
+            .await;
+            move |s: &mut Esploro| {
+                s.tree.loading.remove(&key);
+                match result {
+                    Ok(columns) => {
+                        s.tree.columns.insert((schema, table), columns);
+                    }
+                    Err(e) => s.tree.error = Some(e.to_string()),
+                }
+            }
+        });
+    }
+
+    // ── table viewer ────────────────────────────────────────────────────────
+
+    pub fn open_table(&mut self, schema: String, table: String) {
+        if let Some(index) = self.tabs.iter().position(|t| {
+            t.table()
+                .is_some_and(|v| v.schema == schema && v.table == table)
+        }) {
+            self.active = index;
+            return;
+        }
+        let Some(session) = self.session.as_ref() else { return };
+        let database = session.database.clone();
+        let id = self.next_id;
+        let key = format!("table-{id}");
+        let view = TableView::new(database, schema.clone(), table.clone(), key);
+        let title = format!("{schema}.{table}");
+        let tab_id = self.new_tab(title, TabKind::Table(view));
+        let _ = id;
+        self.load_table(tab_id);
+    }
+
+    pub fn apply_table_where(&mut self, tab_id: u64) {
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return;
+        };
+        view.raw_where = view.where_input.text.clone();
+        view.page = 0;
+        self.load_table(tab_id);
+    }
+
+    pub fn active_table_id(&self) -> Option<u64> {
+        self.tabs.get(self.active).filter(|t| t.table().is_some()).map(|t| t.id)
+    }
+
+    pub fn load_table(&mut self, tab_id: u64) {
+        let Some(session) = self.session.as_ref() else { return };
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == tab_id) else { return };
+        let Some(view) = tab.table_mut() else { return };
+        view.loading = true;
+        view.error = None;
+        view.generation += 1;
+        let generation = view.generation;
+        let request = view.request();
+        let page = view.page;
+        let session_id = session.id.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::data::query_table_data(
+                session_id.clone(),
+                request.clone(),
+                &core,
+            )
+            .await;
+            let count = if request.page == 0 {
+                esploro_core::data::query_table_count(session_id, request, &core)
+                    .await
+                    .ok()
+            } else {
+                None
+            };
+            move |s: &mut Esploro| {
+                let Some(view) = s
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.table_mut())
+                else {
+                    return;
+                };
+                if view.generation != generation {
+                    return;
+                }
+                view.loading = false;
+                match result {
+                    Ok(data) => {
+                        view.data = Some(data);
+                        view.page = page;
+                        if let Some(count) = count {
+                            view.count = Some(count);
+                        }
+                    }
+                    Err(e) => view.error = Some(e.to_string()),
+                }
+            }
+        });
+    }
+
+    pub fn set_table_page(&mut self, tab_id: u64, next: bool) {
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return;
+        };
+        if next {
+            let has_more = view.data.as_ref().is_some_and(|d| d.has_more);
+            if has_more {
+                view.page += 1;
+            } else {
+                return;
+            }
+        } else if view.page > 0 {
+            view.page -= 1;
+        } else {
+            return;
+        }
+        self.load_table(tab_id);
+    }
+
+    pub fn set_table_sort(&mut self, tab_id: u64, column: &str, dir: SortDirection) {
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return;
+        };
+        let same = view.sort_column.as_deref() == Some(column);
+        let flipped = same
+            && matches!(
+                (&view.sort_direction, &dir),
+                (Some(SortDirection::Asc), SortDirection::Asc)
+                    | (Some(SortDirection::Desc), SortDirection::Desc)
+            );
+        view.sort_column = Some(column.to_string());
+        view.sort_direction = Some(match (&view.sort_direction, dir) {
+            (_, d) if flipped => match d {
+                SortDirection::Asc => SortDirection::Desc,
+                SortDirection::Desc => SortDirection::Asc,
+            },
+            (_, d) => d,
+        });
+        view.page = 0;
+        self.load_table(tab_id);
+    }
+
+    pub fn table_commit_cell(
+        &mut self,
+        tab_id: u64,
+        row: usize,
+        col: usize,
+        value: String,
+    ) {
+        let Some(session) = self.session.as_ref() else { return };
+        let session_id = session.id.clone();
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return;
+        };
+        let Some(data) = view.data.as_mut() else { return };
+        let Some(row_data) = data.rows.get(row) else { return };
+        let Some(column) = data.columns.get(col) else { return };
+        if column.is_primary_key && value.is_empty() {
+            view.error = Some("Primary key cannot be NULL".into());
+            return;
+        }
+        let pk_conditions: Vec<PkCondition> = data
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_primary_key)
+            .filter_map(|(i, c)| {
+                data.rows
+                    .get(row)
+                    .and_then(|r| r.get(i))
+                    .and_then(|v| v.display_opt())
+                    .map(|v| PkCondition {
+                        column: c.name.clone(),
+                        value: v,
+                    })
+            })
+            .collect();
+        let ctid = data.ctids.get(row).cloned().flatten();
+        if pk_conditions.is_empty() && ctid.is_none() {
+            view.error = Some("Row has no primary key and no ctid — cannot update".into());
+            return;
+        }
+        let previous = data
+            .rows
+            .get(row)
+            .and_then(|r| r.get(col))
+            .cloned()
+            .unwrap_or(CellValue::Null);
+        let schema = view.schema.clone();
+        let table = view.table.clone();
+        let column_name = column.name.clone();
+        if let Some(row_data) = data.rows.get_mut(row) {
+            if let Some(cell) = row_data.get_mut(col) {
+                *cell = if value.is_empty() {
+                    CellValue::Null
+                } else {
+                    CellValue::Text(value.clone())
+                };
+            }
+        }
+        view.pending_edit = Some((row, col, previous.clone()));
+        let request = UpdateRowsRequest {
+            schema,
+            table,
+            changes: vec![RowChange {
+                pk_conditions,
+                ctid,
+                column_changes: vec![ColumnChange {
+                    column: column_name,
+                    value: if value.is_empty() { None } else { Some(value) },
+                }],
+            }],
+        };
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::data::update_rows(session_id, request, &core).await;
+            move |s: &mut Esploro| {
+                let Some(view) = s
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.table_mut())
+                else {
+                    return;
+                };
+                view.pending_edit = None;
+                if let Err(e) = result {
+                    if let Some(data) = view.data.as_mut() {
+                        if let Some(cell) = data
+                            .rows
+                            .get_mut(row)
+                            .and_then(|r| r.get_mut(col))
+                        {
+                            *cell = previous;
+                        }
+                    }
+                    s.toast(format!("Update failed: {e}"), true);
+                }
+            }
+        });
+    }
+
+    pub fn delete_table_row(&mut self, tab_id: u64, row: usize) {
+        let Some(session) = self.session.as_ref() else { return };
+        let session_id = session.id.clone();
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return;
+        };
+        let Some(data) = view.data.as_ref() else { return };
+        let pk_conditions: Vec<PkCondition> = data
+            .columns
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.is_primary_key)
+            .filter_map(|(i, c)| {
+                data.rows
+                    .get(row)
+                    .and_then(|r| r.get(i))
+                    .and_then(|v| v.display_opt())
+                    .map(|v| PkCondition {
+                        column: c.name.clone(),
+                        value: v,
+                    })
+            })
+            .collect();
+        let ctid = data.ctids.get(row).cloned().flatten();
+        if pk_conditions.is_empty() && ctid.is_none() {
+            self.toast("Cannot delete: no primary key or ctid", true);
+            return;
+        }
+        let schema = view.schema.clone();
+        let table = view.table.clone();
+        let request = DeleteRowsRequest {
+            schema,
+            table,
+            rows: vec![DeleteRowRequest {
+                pk_conditions,
+                ctid,
+            }],
+        };
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::data::delete_rows(session_id, request, &core).await;
+            move |s: &mut Esploro| {
+                match result {
+                    Ok(results) => {
+                        if let Some(err) = results.iter().find_map(|r| r.error.clone()) {
+                            s.toast(format!("Delete failed: {err}"), true);
+                        } else {
+                            s.toast("Row deleted", false);
+                            s.load_table(tab_id);
+                        }
+                    }
+                    Err(e) => s.toast(format!("Delete failed: {e}"), true),
+                }
+            }
+        });
+    }
+
+    // ── query editor ────────────────────────────────────────────────────────
+
+    pub fn run_query(&mut self, tab_id: u64) {
+        let Some(session) = self.session.as_ref() else {
+            self.toast("Connect to a database first", true);
+            return;
+        };
+        let session_id = session.id.clone();
+        let Some(query) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.query_mut())
+        else {
+            return;
+        };
+        let sql = query.sql.text.clone();
+        if sql.trim().is_empty() {
+            return;
+        }
+        query.running = true;
+        query.error = None;
+        query.generation += 1;
+        let generation = query.generation;
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::data::execute_sql(session_id, sql, &core).await;
+            let saved = esploro_core::saved_queries::list_saved_queries(&std::path::PathBuf::new()).await.ok();
+            let _ = saved;
+            move |s: &mut Esploro| {
+                let Some(tab) = s.tabs.iter_mut().find(|t| t.id == tab_id) else {
+                    return;
+                };
+                let Some(query) = tab.query_mut() else { return };
+                if query.generation != generation {
+                    return;
+                }
+                query.running = false;
+                match result {
+                    Ok(results) => {
+                        query.error = None;
+                        query.results = results
+                            .into_iter()
+                            .enumerate()
+                            .map(|(i, result)| {
+                                let mut table = TableState::new();
+                                table = table.key(format!("result-{tab_id}-{i}"));
+                                QueryResultView { result, table }
+                            })
+                            .collect();
+                    }
+                    Err(e) => {
+                        query.error = Some(e.to_string());
+                    }
+                }
+            }
+        });
+    }
+
+    pub fn save_query(&mut self, tab_id: u64, name: String) {
+        let Some(query) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.query_mut())
+        else {
+            return;
+        };
+        let sql = query.sql.text.clone();
+        let id = query.saved_id.clone();
+        let dir = self.dir.clone();
+        let tab_title = name.clone();
+        self.spawn(async move {
+            let result =
+                esploro_core::saved_queries::save_query(&dir, id, name, None, sql).await;
+            let queries = esploro_core::saved_queries::list_saved_queries(&dir).await.ok();
+            move |s: &mut Esploro| match result {
+                Ok(saved_id) => {
+                    if let Some(query) = s
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.id == tab_id)
+                        .and_then(|t| t.query_mut())
+                    {
+                        query.saved_id = Some(saved_id);
+                    }
+                    if let Some(tab) = s.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        tab.title = tab_title;
+                    }
+                    if let Some(queries) = queries {
+                        s.saved_queries = queries;
+                    }
+                    s.toast("Query saved", false);
+                }
+                Err(e) => s.toast(format!("Could not save query: {e}"), true),
+            }
+        });
+    }
+
+    // ── roles ───────────────────────────────────────────────────────────────
+
+    pub fn refresh_roles(&mut self, tab_id: u64) {
+        let Some(session) = self.session.as_ref() else { return };
+        let session_id = session.id.clone();
+        let Some(roles) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.roles_mut())
+        else {
+            return;
+        };
+        roles.loading = true;
+        roles.error = None;
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::roles::list_roles(session_id, &core).await;
+            move |s: &mut Esploro| {
+                let Some(roles) = s
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.roles_mut())
+                else {
+                    return;
+                };
+                roles.loading = false;
+                match result {
+                    Ok(list) => roles.roles = list,
+                    Err(e) => roles.error = Some(e.to_string()),
+                }
+            }
+        });
+    }
+
+    pub fn select_role(&mut self, tab_id: u64, name: String) {
+        let Some(session) = self.session.as_ref() else { return };
+        let session_id = session.id.clone();
+        {
+            let Some(roles) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.roles_mut())
+            else {
+                return;
+            };
+            roles.selected = Some(name.clone());
+            roles.members = None;
+            roles.privileges = None;
+        }
+        let core = self.core.clone();
+        let role = name.clone();
+        self.spawn(async move {
+            let members =
+                esploro_core::roles::list_role_members(session_id.clone(), role.clone(), &core).await;
+            let privileges = esploro_core::roles::list_role_privileges(
+                session_id,
+                role.clone(),
+                &core,
+            )
+            .await;
+            move |s: &mut Esploro| {
+                let Some(roles) = s
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.roles_mut())
+                else {
+                    return;
+                };
+                if roles.selected.as_deref() != Some(&role) {
+                    return;
+                }
+                match members {
+                    Ok(members) => roles.members = Some(members),
+                    Err(e) => roles.error = Some(e.to_string()),
+                }
+                match privileges {
+                    Ok(privileges) => roles.privileges = Some(privileges),
+                    Err(e) => roles.error = Some(e.to_string()),
+                }
+            }
+        });
+    }
+
+    pub fn create_role(&mut self, tab_id: u64) {
+        let Some(session) = self.session.as_ref() else { return };
+        let session_id = session.id.clone();
+        let Some(roles) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.roles_mut())
+        else {
+            return;
+        };
+        let name = roles.new_name.text.trim().to_string();
+        if name.is_empty() {
+            roles.error = Some("Role name is required".into());
+            return;
+        }
+        let request = esploro_core::roles::CreateRoleRequest {
+            name: name.clone(),
+            can_login: Some(roles.new_login),
+            password: (!roles.new_password.text.is_empty()).then(|| roles.new_password.text.clone()),
+            inherit: Some(true),
+            ..Default::default()
+        };
+        roles.creating = true;
+        roles.error = None;
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::roles::create_role(session_id.clone(), request, &core).await;
+            let list = esploro_core::roles::list_roles(session_id, &core).await.ok();
+            move |s: &mut Esploro| {
+                let Some(roles) = s
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.roles_mut())
+                else {
+                    return;
+                };
+                roles.creating = false;
+                match result {
+                    Ok(_) => {
+                        roles.creating = false;
+                        roles.new_name.replace_text("");
+                        roles.new_password.replace_text("");
+                        if let Some(list) = list {
+                            roles.roles = list;
+                        }
+                        s.toast(format!("Created role {name}"), false);
+                    }
+                    Err(e) => roles.error = Some(e.to_string()),
+                }
+            }
+        });
+    }
+
+    pub fn drop_role(&mut self, tab_id: u64, name: String) {
+        let Some(session) = self.session.as_ref() else { return };
+        let session_id = session.id.clone();
+        let core = self.core.clone();
+        self.spawn(async move {
+            let result = esploro_core::roles::drop_role(session_id.clone(), name.clone(), &core).await;
+            let list = esploro_core::roles::list_roles(session_id, &core).await.ok();
+            move |s: &mut Esploro| {
+                match result {
+                    Ok(()) => {
+                        if let Some(roles) = s
+                            .tabs
+                            .iter_mut()
+                            .find(|t| t.id == tab_id)
+                            .and_then(|t| t.roles_mut())
+                        {
+                            if let Some(list) = list {
+                                roles.roles = list;
+                            }
+                            if roles.selected.as_deref() == Some(&name) {
+                                roles.selected = None;
+                                roles.members = None;
+                                roles.privileges = None;
+                            }
+                        }
+                        s.toast(format!("Dropped role {name}"), false);
+                    }
+                    Err(e) => s.toast(format!("Drop failed: {e}"), true),
+                }
+            }
+        });
+    }
+}
+
+fn app_spec() -> AppSpec<Esploro> {
+    AppSpec {
+        min_size: Some((900.0, 600.0)),
+        poll: Some(ui::poll),
+        ..AppSpec::new("Esploro", (1200.0, 780.0), Esploro::init, ui::view)
+    }
 }
 
 pub fn start() {
-    rune::run(AppSpec::new("Esploro", (1200.0, 780.0), State::default, view));
+    let app = rune::App::new(app_spec());
+    let handle = app.handle();
+    app.on_ready(move |_| {
+        let h = handle.clone();
+        handle.update(move |s: &mut Esploro, tx: &mut Tx| {
+            s.start_async(&h);
+            tx.instant();
+        });
+    })
+    .run();
+}
+
+pub fn serve_mcp() -> Result<(), &'static str> {
+    esploro_core::mcp::stdio::run()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn default_connection_form_port_follows_driver() {
+        let form = ConnectionForm::new(None, None);
+        assert_eq!(form.input().port, 5432);
+        let mut form = ConnectionForm::new(None, None);
+        form.driver = DbDriver::Mysql;
+        form.port.replace_text("3306");
+        assert_eq!(form.input().port, 3306);
+    }
 }
