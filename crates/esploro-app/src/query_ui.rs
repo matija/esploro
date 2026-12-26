@@ -1,10 +1,10 @@
-use std::borrow::Cow;
-
+use crate::grid_ui;
+use crate::icons::{Icon, icon_el};
+use crate::theme;
 use crate::ui::{Ui, ghost_button, primary_button};
-use crate::{Esploro, QueryResultView, QueryView};
-use rune::tok::type_;
-use rune::{Cx, El, Tx, col, el, row, text, text_input};
-use rune_kit::{Cell, CodeEditor, Table, TableColumn};
+use crate::{Esploro, GridTarget, QueryView};
+use rune::{Color, Cx, El, Tx, col, el, row, text, text_input};
+use rune_kit::CodeEditor;
 
 fn query_for(s: &Esploro, tab_id: u64) -> Option<&QueryView> {
     s.tabs
@@ -20,51 +20,43 @@ fn query_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut QueryView> {
         .and_then(|t| t.query_mut())
 }
 
-fn result_for(s: &Esploro, tab_id: u64, index: usize) -> Option<&QueryResultView> {
-    query_for(s, tab_id)?.results.get(index)
-}
-
-fn result_for_mut(s: &mut Esploro, tab_id: u64, index: usize) -> Option<&mut QueryResultView> {
-    query_for_mut(s, tab_id)?.results.get_mut(index)
-}
-
 pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
-    let t = &ui.t;
+    let p = ui.p;
     let Some(query) = query_for(s, tab_id) else {
         return col();
     };
 
-    let mut toolbar = row()
-        .key(format!("query-toolbar-{tab_id}"))
-        .w_full()
-        .h(40.0)
-        .px(12.0)
-        .gap(8.0)
-        .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
-        .child(
-            text(query.title.clone())
-                .font(type_::TITLE)
-                .color(t.text)
-                .truncate(),
-        )
-        .child(el().grow(1.0));
-
-    let save_name = text_input(&query.name_input, type_::BODY)
+    let save_name = text_input(&query.name_input, theme::body())
         .key(format!("query-name-{tab_id}"))
         .label("Saved query name")
-        .placeholder("Query name", t.text_secondary)
-        .color(t.text)
-        .h(28.0)
+        .placeholder("Query name", p.text_tertiary)
+        .color(p.text)
+        .h(26.0)
         .px(8.0)
-        .radius(6.0)
-        .fill(t.card)
-        .border(1.0, t.card_border)
-        .focus_border(ui.accent)
+        .radius(5.0)
+        .fill(p.control)
+        .border(1.0, Color::TRANSPARENT)
+        .focus_border(p.accent.alpha(0.4))
         .w(180.0)
         .on_edit(move |s: &mut Esploro| &mut query_for_mut(s, tab_id).unwrap().name_input);
 
-    toolbar = toolbar
+    let toolbar = row()
+        .key(format!("query-toolbar-{tab_id}"))
+        .w_full()
+        .h(42.0)
+        .px(12.0)
+        .gap(8.0)
+        .center_y()
+        .fill(p.bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .child(icon_el(Icon::Terminal, 14.0, p.text_secondary))
+        .child(
+            text(query.title.clone())
+                .font(theme::title())
+                .color(p.text)
+                .truncate(),
+        )
+        .child(el().grow(1.0))
         .child(save_name)
         .child(
             ghost_button(ui, format!("query-save-{tab_id}"), "Save").on_press(
@@ -98,10 +90,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .key(format!("query-editor-{tab_id}"))
         .label("SQL editor")
         .language("sql")
+        .syntax_theme(theme::syntax(s.dark))
         .line_numbers(true)
         .highlight_active_line(true)
         .wrap(s.prefs.editor.word_wrap)
-        .height(260.0)
+        .height(240.0)
         .on_edit(move |s: &mut Esploro| &mut query_for_mut(s, tab_id).unwrap().sql)
         .on_submit(move |s: &mut Esploro, _tx: &mut Tx| {
             if query_for(s, tab_id).is_some_and(|q| !q.running) {
@@ -115,44 +108,67 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .fill(t.bg)
+        .fill(p.bg)
         .child(toolbar)
         .child(
-            el().w_full()
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
+            col()
+                .key(format!("query-editor-wrap-{tab_id}"))
+                .w_full()
+                .fill(p.bg)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
                 .child(editor),
         );
 
-    let status = if query.running {
-        Some(("Running query…".to_string(), false))
-    } else {
-        query.error.as_ref().map(|error| (error.clone(), true))
-    };
-    if let Some((message, is_error)) = status {
+    if query.running {
         body = body.child(
-            text(message)
-                .font(type_::LABEL)
-                .color(if is_error {
-                    rune::oklch(0.58, 0.19, 25.0)
-                } else {
-                    t.text_secondary
-                })
-                .padding(10.0),
+            row()
+                .w_full()
+                .px(12.0)
+                .py(8.0)
+                .gap(6.0)
+                .center_y()
+                .child(icon_el(Icon::Refresh, 12.0, p.accent))
+                .child(
+                    text("Running query…")
+                        .font(theme::label())
+                        .color(p.text_secondary),
+                ),
+        );
+    } else if let Some(error) = &query.error {
+        body = body.child(
+            row()
+                .w_full()
+                .px(12.0)
+                .py(8.0)
+                .gap(8.0)
+                .child(icon_el(Icon::X, 13.0, p.danger))
+                .child(
+                    text(error.clone())
+                        .font(theme::mono(12.0))
+                        .color(p.danger)
+                        .wrap()
+                        .grow(1.0),
+                ),
         );
     }
 
     if query.results.is_empty() {
-        body = body.child(
-            col()
-                .key(format!("query-empty-{tab_id}"))
-                .grow(1.0)
-                .center()
-                .child(
-                    text("Run a query with ⌘↩ or the Run button.")
-                        .font(type_::BODY)
-                        .color(t.text_secondary),
-                ),
-        );
+        if !query.running && query.error.is_none() {
+            body = body.child(
+                col()
+                    .key(format!("query-empty-{tab_id}"))
+                    .w_full()
+                    .grow(1.0)
+                    .center()
+                    .gap(6.0)
+                    .child(icon_el(Icon::Terminal, 26.0, p.text_tertiary))
+                    .child(
+                        text("Run a query with ⌘↩ or the Run button")
+                            .font(theme::body())
+                            .color(p.text_secondary),
+                    ),
+            );
+        }
         return body;
     }
 
@@ -161,106 +177,79 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(8.0)
-        .padding(8.0)
+        .gap(12.0)
+        .padding(12.0)
         .scroll(rune::ScrollSpec::default());
 
     for (index, result_view) in query.results.iter().enumerate() {
         let result = &result_view.result;
         let mut header = row()
             .w_full()
-            .h(28.0)
+            .h(24.0)
             .gap(8.0)
             .center_y()
             .child(
                 text(format!("Result {}", index + 1))
-                    .font(type_::TITLE)
-                    .color(t.text),
+                    .font(theme::title())
+                    .color(p.text),
             )
             .child(
                 text(format!("{} ms", result.execution_ms))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
+                    .font(theme::label())
+                    .color(p.text_tertiary),
             );
         if let Some(affected) = result.rows_affected {
             header = header.child(
                 text(format!("{affected} rows affected"))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
+                    .font(theme::label())
+                    .color(p.text_secondary),
             );
         }
         if !result.columns.is_empty() {
             header = header.child(
                 text(format!("{} rows", result.rows.len()))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
+                    .font(theme::label())
+                    .color(p.text_secondary),
             );
         }
         results = results.child(header);
 
         if let Some(error) = &result.error {
             results = results.child(
-                text(error.message.to_string())
-                    .font(type_::BODY)
-                    .color(rune::oklch(0.58, 0.19, 25.0)),
+                row()
+                    .w_full()
+                    .padding(12.0)
+                    .gap(8.0)
+                    .radius(8.0)
+                    .fill(p.danger.alpha(0.08))
+                    .border(1.0, p.danger.alpha(0.3))
+                    .child(icon_el(Icon::X, 14.0, p.danger))
+                    .child(
+                        text(error.message.clone())
+                            .font(theme::mono(12.0))
+                            .color(p.danger)
+                            .wrap()
+                            .grow(1.0),
+                    ),
             );
         }
 
         if !result.columns.is_empty() {
-            let columns: Vec<TableColumn> = result
-                .columns
-                .iter()
-                .enumerate()
-                .map(|(i, c)| TableColumn::new(format!("c{i}"), c.name.clone()).width(180.0))
-                .collect();
-            let row_count = result.rows.len();
-            let mut table = Table::new(
-                move |s: &Esploro| &result_for(s, tab_id, index).unwrap().table,
-                move |s: &mut Esploro| &mut result_for_mut(s, tab_id, index).unwrap().table,
-                move |s: &Esploro| {
-                    result_for(s, tab_id, index)
-                        .map(|r| r.result.rows.len())
-                        .unwrap_or(0)
-                },
-                move |_: &Esploro, i| Cow::Owned(format!("r{index}-{i}")),
-            )
-            .name(format!("Query result {}", index + 1));
-            for column in columns {
-                table = table.column(column);
-            }
-            let table = table
-                .cell(move |s: &Esploro, row, col| {
-                    let Some(col_index) =
-                        col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok())
-                    else {
-                        return Cell::text("");
-                    };
-                    let Some(result_view) = result_for(s, tab_id, index) else {
-                        return Cell::text("");
-                    };
-                    let value = result_view
-                        .result
-                        .rows
-                        .get(row)
-                        .and_then(|r| r.get(col_index));
-                    match value {
-                        Some(cell) if cell.is_null() => Cell::text("NULL").mono().muted(),
-                        Some(cell) => Cell::text(cell.display()).mono(),
-                        None => Cell::text(""),
-                    }
-                })
-                .zebra(true)
-                .scroll_wide(true)
-                .virtual_columns(true)
-                .selectable_cells(true)
-                .build(s, &ui.kit)
-                .w_full()
-                .h((row_count as f32 * 30.0 + 42.0).clamp(140.0, 360.0));
-
+            let height =
+                (result.rows.len() as f32 * grid_ui::ROW_H + grid_ui::HEAD_H).clamp(120.0, 380.0);
+            let prefix = format!("result-{tab_id}-{index}");
             results = results.child(
-                el().key(format!("result-table-wrap-{tab_id}-{index}"))
+                col()
+                    .key(format!("result-table-wrap-{tab_id}-{index}"))
                     .w_full()
-                    .child(table),
+                    .h(height)
+                    .clip_soft(0.0)
+                    .child(grid_ui::view(
+                        s,
+                        ui,
+                        GridTarget::Result(tab_id, index),
+                        &prefix,
+                    )),
             );
         }
     }

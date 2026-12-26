@@ -1,3 +1,4 @@
+use crate::theme;
 use crate::ui::{Ui, ghost_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, SettingsSection};
 use esploro_core::license::LicenseTier;
@@ -17,14 +18,15 @@ const SECTIONS: [(SettingsSection, &str); 7] = [
 ];
 
 pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
-    let t = &ui.t;
+    let p = ui.p;
     let mut nav = col()
         .key("settings-nav")
-        .w(200.0)
+        .w(168.0)
         .h_full()
         .padding(10.0)
         .gap(2.0)
-        .border_sides([0.0, 1.0, 0.0, 0.0], t.separator);
+        .fill(p.bg)
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.separator);
     for (section, label) in SECTIONS {
         let active = s.settings_section == section;
         nav = nav.child(
@@ -36,21 +38,21 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
                 .focus_on_press()
                 .cursor(Cursor::Pointer)
                 .w_full()
-                .h(30.0)
-                .px(10.0)
+                .h(28.0)
+                .px(8.0)
                 .center_y()
                 .radius(6.0)
                 .fill(if active {
-                    ui.accent.alpha(0.15)
+                    p.selected
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover_fill(t.hover)
+                .hover_fill(p.hover)
                 .on_press(move |s: &mut Esploro| s.settings_section = section)
-                .child(text(label).font(type_::LABEL).color(if active {
-                    t.text
+                .child(text(label).font(theme::body()).color(if active {
+                    p.text
                 } else {
-                    t.text_secondary
+                    p.text_secondary
                 })),
         );
     }
@@ -60,8 +62,8 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .padding(24.0)
-        .gap(14.0)
+        .padding(28.0)
+        .gap(12.0)
         .scroll(rune::ScrollSpec::default());
 
     main = match s.settings_section {
@@ -87,8 +89,8 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
 
 fn heading(ui: &Ui, label: &str) -> El {
     text(label.to_string())
-        .font(rune::TextStyle::new(20.0, 600.0))
-        .color(ui.t.text)
+        .font(theme::display())
+        .color(ui.p.text)
         .padding(0.0)
 }
 

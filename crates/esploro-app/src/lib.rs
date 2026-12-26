@@ -1,6 +1,9 @@
 #![allow(dead_code)]
 
 mod connections_ui;
+mod demo;
+mod grid_ui;
+mod icons;
 mod query_ui;
 mod roles_ui;
 mod settings_ui;
@@ -21,12 +24,11 @@ use esploro_core::license::{LicenseStatus, UiPreferences};
 use esploro_core::mcp::activity::{Activity, ActivityStore};
 use esploro_core::mcp::lifecycle::{McpHost, McpLifecycle, McpStatus};
 use esploro_core::mcp::policy::{McpPolicy, PolicyStore};
-use esploro_core::roles::RoleSummary;
+use esploro_core::roles::{RoleMembers, RoleSummary};
 use esploro_core::saved_queries::SavedQuery;
 use esploro_core::schema::{ColumnDef, SchemaObjects};
-use esploro_core::{ConnectionInput, ConnectionProfile, DbDriver, SslMode};
+use esploro_core::{AppError, ConnectionInput, ConnectionProfile, DbDriver, SslMode};
 use rune::{AppHandle, AppSpec, PopupMenuRequest, TextEdit, Tx};
-use rune_kit::{GridEditState, TableState};
 
 pub struct Session {
     pub id: String,
@@ -34,6 +36,7 @@ pub struct Session {
     pub database: String,
     pub driver: DbDriver,
     pub label: String,
+    pub demo: bool,
 }
 
 pub struct ConnectionForm {
@@ -142,6 +145,7 @@ pub struct TreeState {
 }
 
 pub struct TableView {
+    pub key: String,
     pub database: String,
     pub schema: String,
     pub table: String,
@@ -156,14 +160,17 @@ pub struct TableView {
     pub loading: bool,
     pub error: Option<String>,
     pub generation: u64,
-    pub grid: GridEditState,
     pub selected_row: Option<usize>,
     pub pending_edit: Option<(usize, usize, CellValue)>,
+    pub selected_cell: Option<(usize, usize)>,
+    pub editing_cell: Option<(usize, usize)>,
+    pub editor: TextEdit,
 }
 
 impl TableView {
     pub fn new(database: String, schema: String, table: String, key: String) -> Self {
         Self {
+            key: key.clone(),
             database,
             schema,
             table,
@@ -178,9 +185,11 @@ impl TableView {
             loading: false,
             error: None,
             generation: 0,
-            grid: GridEditState::new().key(key),
             selected_row: None,
             pending_edit: None,
+            selected_cell: None,
+            editing_cell: None,
+            editor: TextEdit::default(),
         }
     }
 
@@ -201,7 +210,13 @@ impl TableView {
 
 pub struct QueryResultView {
     pub result: QueryResult,
-    pub table: TableState,
+    pub selected_cell: Option<(usize, usize)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GridTarget {
+    Table(u64),
+    Result(u64, usize),
 }
 
 pub struct QueryView {
@@ -390,6 +405,7 @@ pub struct Esploro {
     pub menu: Option<PopupMenuRequest>,
     pub connecting: bool,
     pub palette: Option<TextEdit>,
+    pub demo: Option<demo::DemoDb>,
 }
 
 impl Default for Esploro {
@@ -463,6 +479,7 @@ impl Esploro {
             menu: None,
             connecting: false,
             palette: None,
+            demo: None,
         };
         state.open_welcome();
         state
@@ -487,6 +504,238 @@ impl Esploro {
                 tx.instant();
             });
         });
+    }
+
+    pub fn grid_selected(&self, target: GridTarget) -> Option<(usize, usize)> {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .and_then(|v| v.selected_cell),
+            GridTarget::Result(tab_id, index) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.query())
+                .and_then(|q| q.results.get(index))
+                .and_then(|r| r.selected_cell),
+        }
+    }
+
+    pub fn grid_select(&mut self, target: GridTarget, row: usize, col: usize) {
+        if self.grid_editing(target).is_some() {
+            self.grid_commit_current(target);
+        }
+        match target {
+            GridTarget::Table(tab_id) => {
+                if let Some(view) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.table_mut())
+                {
+                    view.selected_cell = Some((row, col));
+                    view.selected_row = Some(row);
+                }
+            }
+            GridTarget::Result(tab_id, index) => {
+                if let Some(result) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|t| t.id == tab_id)
+                    .and_then(|t| t.query_mut())
+                    .and_then(|q| q.results.get_mut(index))
+                {
+                    result.selected_cell = Some((row, col));
+                }
+            }
+        }
+    }
+
+    pub fn grid_begin_edit(&mut self, target: GridTarget, row: usize, col: usize) -> bool {
+        let GridTarget::Table(tab_id) = target else {
+            return false;
+        };
+        let Some(view) = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table_mut())
+        else {
+            return false;
+        };
+        let seed = view
+            .data
+            .as_ref()
+            .and_then(|d| d.rows.get(row))
+            .and_then(|r| r.get(col))
+            .and_then(|c| c.display_opt())
+            .unwrap_or_default();
+        view.editor.replace_text(seed);
+        view.selected_cell = Some((row, col));
+        view.selected_row = Some(row);
+        view.editing_cell = Some((row, col));
+        true
+    }
+
+    pub fn grid_editing(&self, target: GridTarget) -> Option<(usize, usize)> {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .and_then(|v| v.editing_cell),
+            GridTarget::Result(_, _) => None,
+        }
+    }
+
+    pub fn grid_editor(&self, target: GridTarget) -> Option<&TextEdit> {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .map(|v| &v.editor),
+            GridTarget::Result(_, _) => None,
+        }
+    }
+
+    pub fn grid_editor_mut(&mut self, target: GridTarget) -> Option<&mut TextEdit> {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table_mut())
+                .map(|v| &mut v.editor),
+            GridTarget::Result(_, _) => None,
+        }
+    }
+
+    pub fn grid_cancel_edit(&mut self, target: GridTarget) {
+        if let GridTarget::Table(tab_id) = target
+            && let Some(view) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table_mut())
+        {
+            view.editing_cell = None;
+        }
+    }
+
+    pub fn grid_commit(&mut self, target: GridTarget, row: usize, col: usize, value: String) {
+        if let GridTarget::Table(tab_id) = target {
+            self.table_commit_cell(tab_id, row, col, value);
+        }
+    }
+
+    pub fn grid_commit_current(&mut self, target: GridTarget) -> bool {
+        let Some((row, col)) = self.grid_editing(target) else {
+            return false;
+        };
+        let Some(value) = self.grid_editor(target).map(|e| e.text.clone()) else {
+            return false;
+        };
+        self.grid_commit(target, row, col, value);
+        true
+    }
+
+    pub fn grid_cell_value(&self, target: GridTarget, row: usize, col: usize) -> Option<String> {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .and_then(|v| v.data.as_ref())
+                .and_then(|d| d.rows.get(row))
+                .and_then(|r| r.get(col))
+                .map(|c| c.display()),
+            GridTarget::Result(tab_id, index) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.query())
+                .and_then(|q| q.results.get(index))
+                .and_then(|r| r.result.rows.get(row))
+                .and_then(|r| r.get(col))
+                .map(|c| c.display()),
+        }
+    }
+
+    pub fn grid_dimensions(&self, target: GridTarget) -> (usize, usize) {
+        match target {
+            GridTarget::Table(tab_id) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .and_then(|v| v.data.as_ref())
+                .map(|d| (d.rows.len(), d.columns.len()))
+                .unwrap_or((0, 0)),
+            GridTarget::Result(tab_id, index) => self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.query())
+                .and_then(|q| q.results.get(index))
+                .map(|r| (r.result.rows.len(), r.result.columns.len()))
+                .unwrap_or((0, 0)),
+        }
+    }
+
+    pub fn grid_sort(&mut self, target: GridTarget, column: &str) {
+        if let GridTarget::Table(tab_id) = target {
+            let next = self
+                .tabs
+                .iter()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table())
+                .map(|v| {
+                    if v.sort_column.as_deref() == Some(column) {
+                        match v.sort_direction {
+                            Some(SortDirection::Asc) => SortDirection::Desc,
+                            _ => SortDirection::Asc,
+                        }
+                    } else {
+                        SortDirection::Asc
+                    }
+                })
+                .unwrap_or(SortDirection::Asc);
+            self.set_table_sort(tab_id, column, next);
+        }
+    }
+
+    pub fn active_grid_target(&self) -> Option<GridTarget> {
+        let tab = self.tabs.get(self.active)?;
+        match &tab.kind {
+            TabKind::Table(view) => view
+                .data
+                .as_ref()
+                .is_some_and(|d| !d.rows.is_empty() && !d.columns.is_empty())
+                .then_some(GridTarget::Table(tab.id)),
+            TabKind::Query(query) => {
+                if query.results.is_empty() {
+                    return None;
+                }
+                let index = query
+                    .results
+                    .iter()
+                    .position(|r| r.selected_cell.is_some())
+                    .unwrap_or(0);
+                let has_cells = query
+                    .results
+                    .get(index)
+                    .is_some_and(|r| !r.result.rows.is_empty() && !r.result.columns.is_empty());
+                has_cells.then_some(GridTarget::Result(tab.id, index))
+            }
+            _ => None,
+        }
     }
 
     pub fn new_tab(&mut self, title: impl Into<String>, kind: TabKind) -> u64 {
@@ -987,6 +1236,10 @@ impl Esploro {
     }
 
     pub fn connect_profile(&mut self, id: String) {
+        if id == "demo" {
+            self.connect_demo();
+            return;
+        }
         let Some(profile) = self.connections.iter().find(|p| p.id == id).cloned() else {
             return;
         };
@@ -1027,6 +1280,7 @@ impl Esploro {
                         database: profile.database.clone(),
                         driver: profile.driver.clone(),
                         label: profile.display_name.clone(),
+                        demo: false,
                     });
                     s.tree = TreeState::default();
                     match schemas {
@@ -1052,6 +1306,41 @@ impl Esploro {
         });
     }
 
+    pub fn connect_demo(&mut self) {
+        if let Some(old) = self.session.take()
+            && !old.demo
+        {
+            let core = self.core.clone();
+            self.spawn(async move {
+                let _ = esploro_core::connections::disconnect(old.id, &core).await;
+                move |_: &mut Esploro| {}
+            });
+        }
+        self.demo = Some(demo::DemoDb::new());
+        self.session = Some(Session {
+            id: "demo".into(),
+            connection_id: "demo".into(),
+            database: demo::DemoDb::database().into(),
+            driver: DbDriver::Postgres,
+            label: demo::DemoDb::label().into(),
+            demo: true,
+        });
+        self.tree = TreeState::default();
+        self.tree.schemas = self.demo.as_ref().map(|d| d.schemas()).unwrap_or_default();
+        if let Some(schema) = self
+            .tree
+            .schemas
+            .iter()
+            .find(|n| n.as_str() == "shop")
+            .cloned()
+            .or_else(|| self.tree.schemas.first().cloned())
+        {
+            self.toggle_schema(schema);
+        }
+        self.toast("Connected to Atelier Demo", false);
+        self.open_query_tab("Query", None, None);
+    }
+
     pub fn disconnect(&mut self) {
         let Some(session) = self.session.take() else {
             return;
@@ -1074,6 +1363,15 @@ impl Esploro {
             return;
         }
         self.tree.expanded.insert(key);
+        if self.session.as_ref().is_some_and(|s| s.demo) {
+            if !self.tree.objects.contains_key(&schema)
+                && let Some(db) = self.demo.as_ref()
+            {
+                let objects = db.objects(&schema);
+                self.tree.objects.insert(schema, objects);
+            }
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1107,6 +1405,18 @@ impl Esploro {
             return;
         }
         self.tree.expanded.insert(key.clone());
+        if self.session.as_ref().is_some_and(|s| s.demo) {
+            if !self
+                .tree
+                .columns
+                .contains_key(&(schema.clone(), table.clone()))
+                && let Some(db) = self.demo.as_ref()
+            {
+                let columns = db.columns(&schema, &table);
+                self.tree.columns.insert((schema, table), columns);
+            }
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1187,6 +1497,38 @@ impl Esploro {
     }
 
     pub fn load_table(&mut self, tab_id: u64) {
+        if self.session.as_ref().is_some_and(|s| s.demo) {
+            let Some(view) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table_mut())
+            else {
+                return;
+            };
+            let request = view.request();
+            let schema = view.schema.clone();
+            let table = view.table.clone();
+            view.loading = false;
+            view.error = None;
+            let result = self
+                .demo
+                .as_ref()
+                .map(|db| db.query_table(&schema, &table, &request));
+            match result {
+                Some(Ok((data, count))) => {
+                    view.data = Some(data);
+                    view.count = Some(count);
+                    view.selected_cell = view.selected_cell.filter(|(r, _)| {
+                        *r < view.data.as_ref().map(|d| d.rows.len()).unwrap_or(0)
+                    });
+                    view.selected_row = view.selected_cell.map(|(r, _)| r);
+                }
+                Some(Err(e)) => view.error = Some(e.to_string()),
+                None => view.error = Some("Demo database is not loaded".into()),
+            }
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1293,10 +1635,10 @@ impl Esploro {
     }
 
     pub fn table_commit_cell(&mut self, tab_id: u64, row: usize, col: usize, value: String) {
-        let Some(session) = self.session.as_ref() else {
+        let is_demo = self.session.as_ref().is_some_and(|s| s.demo);
+        if !is_demo && self.session.is_none() {
             return;
-        };
-        let session_id = session.id.clone();
+        }
         let Some(view) = self
             .tabs
             .iter_mut()
@@ -1306,9 +1648,6 @@ impl Esploro {
             return;
         };
         let Some(data) = view.data.as_mut() else {
-            return;
-        };
-        let Some(_row_data) = data.rows.get(row) else {
             return;
         };
         let Some(column) = data.columns.get(col) else {
@@ -1348,16 +1687,18 @@ impl Esploro {
         let schema = view.schema.clone();
         let table = view.table.clone();
         let column_name = column.name.clone();
+        let next = if value.is_empty() {
+            CellValue::Null
+        } else {
+            CellValue::Text(value.clone())
+        };
         if let Some(row_data) = data.rows.get_mut(row)
             && let Some(cell) = row_data.get_mut(col)
         {
-            *cell = if value.is_empty() {
-                CellValue::Null
-            } else {
-                CellValue::Text(value.clone())
-            };
+            *cell = next;
         }
         view.pending_edit = Some((row, col, previous.clone()));
+        view.editing_cell = None;
         let request = UpdateRowsRequest {
             schema,
             table,
@@ -1370,6 +1711,34 @@ impl Esploro {
                 }],
             }],
         };
+        if is_demo {
+            let result = self
+                .demo
+                .as_mut()
+                .map(|db| db.update_rows(&request))
+                .unwrap_or_else(|| Err(AppError::Internal("Demo database is not loaded".into())));
+            if let Some(view) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.table_mut())
+            {
+                view.pending_edit = None;
+                if let Err(e) = result {
+                    if let Some(data) = view.data.as_mut()
+                        && let Some(cell) = data.rows.get_mut(row).and_then(|r| r.get_mut(col))
+                    {
+                        *cell = previous;
+                    }
+                    self.toast(format!("Update failed: {e}"), true);
+                }
+            }
+            return;
+        }
+        let Some(session) = self.session.as_ref() else {
+            return;
+        };
+        let session_id = session.id.clone();
         let core = self.core.clone();
         self.spawn(async move {
             let result = esploro_core::data::update_rows(session_id, request, &core).await;
@@ -1442,6 +1811,26 @@ impl Esploro {
                 ctid,
             }],
         };
+        let is_demo = self.session.as_ref().is_some_and(|s| s.demo);
+        if is_demo {
+            let result = self
+                .demo
+                .as_mut()
+                .map(|db| db.delete_rows(&request))
+                .unwrap_or_else(|| Ok(vec![]));
+            match result {
+                Ok(results) => {
+                    if let Some(err) = results.iter().find_map(|r| r.error.clone()) {
+                        self.toast(format!("Delete failed: {err}"), true);
+                    } else {
+                        self.toast("Row deleted", false);
+                        self.load_table(tab_id);
+                    }
+                }
+                Err(e) => self.toast(format!("Delete failed: {e}"), true),
+            }
+            return;
+        }
         let core = self.core.clone();
         self.spawn(async move {
             let result = esploro_core::data::delete_rows(session_id, request, &core).await;
@@ -1462,11 +1851,11 @@ impl Esploro {
     // ── query editor ────────────────────────────────────────────────────────
 
     pub fn run_query(&mut self, tab_id: u64) {
-        let Some(session) = self.session.as_ref() else {
+        if self.session.is_none() {
             self.toast("Connect to a database first", true);
             return;
-        };
-        let session_id = session.id.clone();
+        }
+        let is_demo = self.session.as_ref().is_some_and(|s| s.demo);
         let Some(query) = self
             .tabs
             .iter_mut()
@@ -1483,13 +1872,44 @@ impl Esploro {
         query.error = None;
         query.generation += 1;
         let generation = query.generation;
+        if is_demo {
+            let result = self
+                .demo
+                .as_ref()
+                .map(|db| db.execute_sql(&sql))
+                .unwrap_or_else(|| Err(AppError::Internal("Demo database is not loaded".into())));
+            let Some(query) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.query_mut())
+            else {
+                return;
+            };
+            query.running = false;
+            match result {
+                Ok(results) => {
+                    query.error = None;
+                    query.results = results
+                        .into_iter()
+                        .map(|result| QueryResultView {
+                            result,
+                            selected_cell: None,
+                        })
+                        .collect();
+                }
+                Err(e) => query.error = Some(e.to_string()),
+            }
+            return;
+        }
+        let session_id = self
+            .session
+            .as_ref()
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
         let core = self.core.clone();
         self.spawn(async move {
             let result = esploro_core::data::execute_sql(session_id, sql, &core).await;
-            let saved = esploro_core::saved_queries::list_saved_queries(&std::path::PathBuf::new())
-                .await
-                .ok();
-            let _ = saved;
             move |s: &mut Esploro| {
                 let Some(tab) = s.tabs.iter_mut().find(|t| t.id == tab_id) else {
                     return;
@@ -1504,11 +1924,9 @@ impl Esploro {
                         query.error = None;
                         query.results = results
                             .into_iter()
-                            .enumerate()
-                            .map(|(i, result)| {
-                                let mut table = TableState::new();
-                                table = table.key(format!("result-{tab_id}-{i}"));
-                                QueryResultView { result, table }
+                            .map(|result| QueryResultView {
+                                result,
+                                selected_cell: None,
                             })
                             .collect();
                     }
@@ -1564,6 +1982,23 @@ impl Esploro {
     // ── roles ───────────────────────────────────────────────────────────────
 
     pub fn refresh_roles(&mut self, tab_id: u64) {
+        if self.session.is_none() {
+            return;
+        }
+        if self.session.as_ref().is_some_and(|s| s.demo) {
+            let list = self.demo.as_ref().map(|d| d.roles()).unwrap_or_default();
+            if let Some(roles) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.roles_mut())
+            {
+                roles.loading = false;
+                roles.error = None;
+                roles.roles = list;
+            }
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1600,6 +2035,39 @@ impl Esploro {
     }
 
     pub fn select_role(&mut self, tab_id: u64, name: String) {
+        if self.session.is_none() {
+            return;
+        }
+        if self.session.as_ref().is_some_and(|s| s.demo) {
+            let (members, privileges) = self
+                .demo
+                .as_ref()
+                .map(|d| (d.role_members(&name), d.role_privileges(&name)))
+                .unwrap_or_else(|| {
+                    (
+                        RoleMembers {
+                            member_of: vec![],
+                            members: vec![],
+                        },
+                        esploro_core::roles::RolePrivileges {
+                            table_grants: vec![],
+                            schema_grants: vec![],
+                        },
+                    )
+                });
+            if let Some(roles) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.roles_mut())
+            {
+                roles.selected = Some(name);
+                roles.members = Some(members);
+                roles.privileges = Some(privileges);
+                roles.error = None;
+            }
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1650,10 +2118,15 @@ impl Esploro {
     }
 
     pub fn create_role(&mut self, tab_id: u64) {
-        let Some(session) = self.session.as_ref() else {
+        if self.session.is_none() {
             return;
-        };
-        let session_id = session.id.clone();
+        }
+        let is_demo = self.session.as_ref().is_some_and(|s| s.demo);
+        let session_id = self
+            .session
+            .as_ref()
+            .map(|s| s.id.clone())
+            .unwrap_or_default();
         let Some(roles) = self
             .tabs
             .iter_mut()
@@ -1675,6 +2148,33 @@ impl Esploro {
             inherit: Some(true),
             ..Default::default()
         };
+        if is_demo {
+            let result = self
+                .demo
+                .as_mut()
+                .map(|db| db.create_role(&request))
+                .unwrap_or_else(|| Err(AppError::Internal("Demo database is not loaded".into())));
+            let list = self.demo.as_ref().map(|d| d.roles()).unwrap_or_default();
+            if let Some(roles) = self
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == tab_id)
+                .and_then(|t| t.roles_mut())
+            {
+                roles.creating = false;
+                match result {
+                    Ok(()) => {
+                        roles.new_name.replace_text("");
+                        roles.new_password.replace_text("");
+                        roles.roles = list;
+                        roles.error = None;
+                        self.toast(format!("Created role {name}"), false);
+                    }
+                    Err(e) => roles.error = Some(e.to_string()),
+                }
+            }
+            return;
+        }
         roles.creating = true;
         roles.error = None;
         let core = self.core.clone();
@@ -1695,7 +2195,6 @@ impl Esploro {
                 roles.creating = false;
                 match result {
                     Ok(_) => {
-                        roles.creating = false;
                         roles.new_name.replace_text("");
                         roles.new_password.replace_text("");
                         if let Some(list) = list {
@@ -1710,6 +2209,39 @@ impl Esploro {
     }
 
     pub fn drop_role(&mut self, tab_id: u64, name: String) {
+        if self.session.is_none() {
+            return;
+        }
+        let is_demo = self.session.as_ref().is_some_and(|s| s.demo);
+        if is_demo {
+            let result = self
+                .demo
+                .as_mut()
+                .map(|db| db.drop_role(&name))
+                .unwrap_or_else(|| Err(AppError::Internal("Demo database is not loaded".into())));
+            let list = self.demo.as_ref().map(|d| d.roles()).unwrap_or_default();
+            match result {
+                Ok(()) => {
+                    if let Some(roles) = self
+                        .tabs
+                        .iter_mut()
+                        .find(|t| t.id == tab_id)
+                        .and_then(|t| t.roles_mut())
+                    {
+                        roles.roles = list;
+                        if roles.selected.as_deref() == Some(&name) {
+                            roles.selected = None;
+                            roles.members = None;
+                            roles.privileges = None;
+                        }
+                        roles.error = None;
+                    }
+                    self.toast(format!("Dropped role {name}"), false);
+                }
+                Err(e) => self.toast(format!("Drop failed: {e}"), true),
+            }
+            return;
+        }
         let Some(session) = self.session.as_ref() else {
             return;
         };
@@ -1746,6 +2278,23 @@ impl Esploro {
     }
 }
 
+fn scene_dark_demo(s: &mut Esploro) {
+    s.dark = true;
+    scene_demo_table(s);
+}
+
+fn scene_demo_table(s: &mut Esploro) {
+    s.connect_demo();
+    s.tabs.clear();
+    s.active = 0;
+    s.open_table("shop".into(), "orders".into());
+    s.load_table(s.active_table_id().unwrap_or(0));
+    if let Some(view) = s.tabs.iter_mut().find_map(|t| t.table_mut()) {
+        view.selected_cell = Some((0, 2));
+        view.selected_row = Some(0);
+    }
+}
+
 fn scene_form(s: &mut Esploro) {
     s.open_connection_form(None);
 }
@@ -1767,6 +2316,7 @@ pub fn scene_table(s: &mut Esploro) {
         database: "app".into(),
         driver: DbDriver::Postgres,
         label: "Demo".into(),
+        demo: false,
     });
     let mut view = TableView::new(
         "app".into(),
@@ -1879,7 +2429,7 @@ pub fn scene_query(s: &mut Esploro) {
             execution_ms: 4,
             error: None,
         },
-        table: TableState::new().key("scene-result"),
+        selected_cell: Some((0, 1)),
     }];
     s.new_tab("Query", TabKind::Query(query));
 }
@@ -1893,6 +2443,8 @@ fn app_spec() -> AppSpec<Esploro> {
             ("dark", scene_dark),
             ("table", scene_table),
             ("query", scene_query),
+            ("demo", scene_demo_table),
+            ("dark-demo", scene_dark_demo),
         ],
         poll: Some(ui::poll),
         on_key: Some(ui::on_key),

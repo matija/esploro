@@ -1,7 +1,8 @@
-use crate::ui::{Ui, ghost_button, primary_button};
+use crate::icons::{Icon, icon_el};
+use crate::theme;
+use crate::ui::{Ui, ghost_button, icon_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, RolesView};
 use esploro_core::DbDriver;
-use rune::tok::type_;
 use rune::{Color, Cursor, Cx, El, col, el, row, text, text_input};
 
 fn roles_for(s: &Esploro, tab_id: u64) -> Option<&RolesView> {
@@ -18,8 +19,27 @@ fn roles_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut RolesView> {
         .and_then(|t| t.roles_mut())
 }
 
+fn yes_no(v: bool) -> &'static str {
+    if v { "yes" } else { "no" }
+}
+
+fn property(ui: &Ui, label: &str, value: &str) -> El {
+    let p = ui.p;
+    row()
+        .w_full()
+        .py(3.0)
+        .gap(8.0)
+        .child(
+            text(label.to_string())
+                .font(theme::label())
+                .color(p.text_secondary)
+                .w(130.0),
+        )
+        .child(text(value.to_string()).font(theme::body()).color(p.text))
+}
+
 pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
-    let t = &ui.t;
+    let p = ui.p;
     let Some(view) = roles_for(s, tab_id) else {
         return col();
     };
@@ -32,16 +52,23 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
     let toolbar = row()
         .key(format!("roles-toolbar-{tab_id}"))
         .w_full()
-        .h(40.0)
+        .h(42.0)
         .px(12.0)
         .gap(8.0)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
-        .child(text("Roles").font(type_::TITLE).color(t.text))
+        .fill(p.bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .child(icon_el(Icon::User, 14.0, p.keyword))
+        .child(text("Roles").font(theme::title()).color(p.text))
         .child(el().grow(1.0))
         .child(
-            ghost_button(ui, format!("roles-refresh-{tab_id}"), "Refresh")
-                .on_press(move |s: &mut Esploro| s.refresh_roles(tab_id)),
+            icon_button(
+                ui,
+                format!("roles-refresh-{tab_id}"),
+                "Refresh roles",
+                Icon::Refresh,
+            )
+            .on_press(move |s: &mut Esploro| s.refresh_roles(tab_id)),
         )
         .child(
             primary_button(
@@ -64,10 +91,22 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .h_full()
             .child(toolbar)
             .child(
-                text("Roles are supported for PostgreSQL connections.")
-                    .font(type_::BODY)
-                    .color(t.text_secondary)
-                    .padding(16.0),
+                col()
+                    .w_full()
+                    .grow(1.0)
+                    .center()
+                    .gap(6.0)
+                    .child(icon_el(Icon::User, 26.0, p.text_tertiary))
+                    .child(
+                        text("Roles are supported for PostgreSQL connections")
+                            .font(theme::title())
+                            .color(p.text),
+                    )
+                    .child(
+                        text("MySQL and MariaDB users are managed through grants in the table viewer.")
+                            .font(theme::label())
+                            .color(p.text_secondary),
+                    ),
             );
     }
 
@@ -78,30 +117,30 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .min_h(0.0);
 
     if view.creating {
-        let name = text_input(&view.new_name, type_::BODY)
+        let name = text_input(&view.new_name, theme::body())
             .key(format!("role-new-name-{tab_id}"))
             .label("Role name")
-            .placeholder("Role name", t.text_secondary)
-            .color(t.text)
+            .placeholder("Role name", p.text_tertiary)
+            .color(p.text)
             .h(28.0)
             .px(8.0)
             .radius(6.0)
-            .fill(t.bg)
-            .border(1.0, t.card_border)
-            .focus_border(ui.accent)
+            .fill(p.control)
+            .border(1.0, Color::TRANSPARENT)
+            .focus_border(p.accent.alpha(0.5))
             .w(200.0)
             .on_edit(move |s: &mut Esploro| &mut roles_for_mut(s, tab_id).unwrap().new_name);
-        let password = text_input(&view.new_password, type_::BODY)
+        let password = text_input(&view.new_password, theme::body())
             .key(format!("role-new-password-{tab_id}"))
             .label("Password")
-            .placeholder("Password (optional)", t.text_secondary)
-            .color(t.text)
+            .placeholder("Password (optional)", p.text_tertiary)
+            .color(p.text)
             .h(28.0)
             .px(8.0)
             .radius(6.0)
-            .fill(t.bg)
-            .border(1.0, t.card_border)
-            .focus_border(ui.accent)
+            .fill(p.control)
+            .border(1.0, Color::TRANSPARENT)
+            .focus_border(p.accent.alpha(0.5))
             .w(200.0)
             .on_edit(move |s: &mut Esploro| &mut roles_for_mut(s, tab_id).unwrap().new_password);
         let login_on = view.new_login;
@@ -114,33 +153,46 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .press_on_return()
             .cursor(Cursor::Pointer)
             .h(28.0)
-            .px(10.0)
-            .center()
+            .px(8.0)
+            .gap(8.0)
+            .center_y()
             .radius(6.0)
-            .fill(if login_on { ui.accent } else { t.control_off })
+            .fill(p.control)
+            .border(1.0, p.separator)
             .on_press(move |s: &mut Esploro| {
                 if let Some(r) = roles_for_mut(s, tab_id) {
                     r.new_login = !r.new_login;
                 }
             })
             .child(
-                text(if login_on { "Can login" } else { "No login" })
-                    .font(type_::LABEL)
-                    .color(if login_on { Color::WHITE } else { t.text }),
-            );
+                row()
+                    .w(26.0)
+                    .h(14.0)
+                    .px(2.0)
+                    .radius(7.0)
+                    .center_y()
+                    .fill(if login_on { p.accent } else { p.selected })
+                    .child(el().size(10.0, 10.0).radius(5.0).fill(if login_on {
+                        p.inverse
+                    } else {
+                        p.text_secondary
+                    })),
+            )
+            .child(text("Can login").font(theme::body()).color(p.text));
         body = body.child(
             row()
                 .key(format!("role-create-{tab_id}"))
                 .w_full()
                 .px(12.0)
-                .py(8.0)
-                .gap(8.0)
+                .py(10.0)
+                .gap(10.0)
                 .center_y()
-                .fill(t.card)
-                .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
+                .fill(p.sidebar)
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
                 .child(name)
                 .child(password)
                 .child(login_btn)
+                .child(el().grow(1.0))
                 .child(
                     primary_button(ui, format!("role-create-submit-{tab_id}"), "Create")
                         .on_press(move |s: &mut Esploro| s.create_role(tab_id)),
@@ -150,27 +202,35 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
 
     if let Some(error) = &view.error {
         body = body.child(
-            text(error.clone())
-                .font(type_::LABEL)
-                .color(rune::oklch(0.58, 0.19, 25.0))
-                .padding(10.0),
+            row()
+                .w_full()
+                .px(12.0)
+                .py(8.0)
+                .gap(8.0)
+                .center_y()
+                .fill(p.danger.alpha(0.08))
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.danger.alpha(0.3))
+                .child(icon_el(Icon::X, 12.0, p.danger))
+                .child(text(error.clone()).font(theme::body()).color(p.danger)),
         );
     }
 
     let mut list = col()
         .key(format!("roles-list-{tab_id}"))
-        .w(240.0)
+        .w(228.0)
         .h_full()
-        .gap(2.0)
+        .gap(1.0)
         .padding(8.0)
+        .fill(p.sidebar)
         .scroll(rune::ScrollSpec::default())
-        .border_sides([0.0, 1.0, 0.0, 0.0], t.separator);
+        .border_sides([0.0, 1.0, 0.0, 0.0], p.separator);
 
     if view.loading {
         list = list.child(
             text("Loading roles…")
-                .font(type_::LABEL)
-                .color(t.text_secondary),
+                .font(theme::label())
+                .color(p.text_secondary)
+                .padding(6.0),
         );
     }
     for role in &view.roles {
@@ -193,26 +253,43 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .focus_on_press()
                 .cursor(Cursor::Pointer)
                 .w_full()
-                .h(30.0)
+                .h(32.0)
                 .px(8.0)
-                .gap(6.0)
+                .gap(7.0)
                 .center_y()
                 .radius(6.0)
                 .fill(if selected {
-                    ui.accent.alpha(0.16)
+                    p.selected
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover_fill(t.hover)
+                .border_sides(
+                    [2.0, 0.0, 0.0, 0.0],
+                    if selected {
+                        p.accent
+                    } else {
+                        Color::TRANSPARENT
+                    },
+                )
+                .hover_fill(p.hover)
                 .on_press(move |s: &mut Esploro| s.select_role(tab_id, name.clone()))
+                .child(icon_el(
+                    if role.can_login {
+                        Icon::User
+                    } else {
+                        Icon::Layers
+                    },
+                    12.0,
+                    if selected { p.accent } else { p.text_tertiary },
+                ))
                 .child(
                     text(role.name.clone())
-                        .font(type_::LABEL)
-                        .color(t.text)
+                        .font(theme::body())
+                        .color(p.text)
                         .grow(1.0)
                         .truncate(),
                 )
-                .child(text(meta).font(type_::LABEL).color(t.text_secondary)),
+                .child(text(meta).font(theme::label()).color(p.text_tertiary)),
         );
     }
 
@@ -221,8 +298,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .padding(16.0)
-        .gap(10.0)
+        .padding(20.0)
+        .gap(14.0)
         .scroll(rune::ScrollSpec::default());
 
     if let Some(selected) = &view.selected {
@@ -231,17 +308,42 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(8.0)
+                        .gap(10.0)
                         .center_y()
                         .child(
-                            text(role.name.clone())
-                                .font(rune::TextStyle::new(18.0, 600.0))
-                                .color(t.text)
-                                .grow(1.0),
+                            el().size(34.0, 34.0)
+                                .center()
+                                .radius(8.0)
+                                .fill(p.keyword.alpha(0.14))
+                                .border(1.0, p.keyword.alpha(0.3))
+                                .child(icon_el(Icon::User, 16.0, p.keyword)),
                         )
                         .child(
-                            ghost_button(ui, format!("role-drop-{tab_id}"), "Drop Role")
-                                .on_press({
+                            col()
+                                .grow(1.0)
+                                .gap(1.0)
+                                .child(
+                                    text(role.name.clone())
+                                        .font(rune::TextStyle::new(17.0, 600.0))
+                                        .color(p.text),
+                                )
+                                .child(
+                                    text(format!(
+                                        "{} · connection limit {}",
+                                        if role.can_login {
+                                            "Can login"
+                                        } else {
+                                            "Group role"
+                                        },
+                                        role.conn_limit
+                                    ))
+                                    .font(theme::label())
+                                    .color(p.text_secondary),
+                                ),
+                        )
+                        .child(
+                            ghost_button(ui, format!("role-drop-{tab_id}"), "Drop Role").on_press(
+                                {
                                     let name = role.name.clone();
                                     move |s: &mut Esploro| {
                                         s.confirm = Some(Confirm {
@@ -253,95 +355,144 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                                             },
                                         });
                                     }
-                                }),
+                                },
+                            ),
                         ),
                 )
                 .child(
-                    text(format!(
-                        "Superuser: {} · Inherit: {} · Create role: {} · Create DB: {} · Login: {} · Replication: {} · Bypass RLS: {} · Connection limit: {}",
-                        yes_no(role.is_superuser),
-                        yes_no(role.inherit),
-                        yes_no(role.create_role),
-                        yes_no(role.create_db),
-                        yes_no(role.can_login),
-                        yes_no(role.replication),
-                        yes_no(role.bypass_rls),
-                        role.conn_limit
-                    ))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary)
-                    .wrap(),
+                    col()
+                        .w_full()
+                        .gap(2.0)
+                        .padding(12.0)
+                        .radius(8.0)
+                        .fill(p.bg)
+                        .border(1.0, p.separator)
+                        .child(
+                            text("Attributes")
+                                .font(theme::title())
+                                .color(p.text)
+                                .pb(4.0),
+                        )
+                        .child(property(ui, "Superuser", yes_no(role.is_superuser)))
+                        .child(property(ui, "Inherit", yes_no(role.inherit)))
+                        .child(property(ui, "Create role", yes_no(role.create_role)))
+                        .child(property(ui, "Create database", yes_no(role.create_db)))
+                        .child(property(ui, "Can login", yes_no(role.can_login)))
+                        .child(property(ui, "Replication", yes_no(role.replication)))
+                        .child(property(ui, "Bypass RLS", yes_no(role.bypass_rls))),
                 );
         }
         if let Some(members) = &view.members {
-            detail = detail
-                .child(text("Memberships").font(type_::TITLE).color(t.text))
-                .child(
-                    text(format!(
-                        "Member of: {}",
-                        if members.member_of.is_empty() {
+            detail = detail.child(
+                col()
+                    .w_full()
+                    .gap(4.0)
+                    .padding(12.0)
+                    .radius(8.0)
+                    .fill(p.bg)
+                    .border(1.0, p.separator)
+                    .child(
+                        text("Memberships")
+                            .font(theme::title())
+                            .color(p.text)
+                            .pb(4.0),
+                    )
+                    .child(property(
+                        ui,
+                        "Member of",
+                        &if members.member_of.is_empty() {
                             "—".to_string()
                         } else {
                             members.member_of.join(", ")
-                        }
+                        },
                     ))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary)
-                    .wrap(),
-                )
-                .child(
-                    text(format!(
-                        "Members: {}",
-                        if members.members.is_empty() {
+                    .child(property(
+                        ui,
+                        "Members",
+                        &if members.members.is_empty() {
                             "—".to_string()
                         } else {
                             members.members.join(", ")
-                        }
-                    ))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary)
-                    .wrap(),
-                );
+                        },
+                    )),
+            );
         }
         if let Some(privileges) = &view.privileges {
-            detail = detail.child(text("Privileges").font(type_::TITLE).color(t.text));
+            let mut card = col()
+                .w_full()
+                .gap(4.0)
+                .padding(12.0)
+                .radius(8.0)
+                .fill(p.bg)
+                .border(1.0, p.separator)
+                .child(
+                    text("Privileges")
+                        .font(theme::title())
+                        .color(p.text)
+                        .pb(4.0),
+                );
             if privileges.table_grants.is_empty() && privileges.schema_grants.is_empty() {
-                detail = detail.child(
+                card = card.child(
                     text("No explicit grants")
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
+                        .font(theme::label())
+                        .color(p.text_secondary),
                 );
             }
             for grant in &privileges.schema_grants {
-                detail = detail.child(
-                    text(format!(
-                        "SCHEMA {}: {}",
-                        grant.schema,
-                        grant.privileges.join(", ")
-                    ))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
+                card = card.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(format!("SCHEMA {}", grant.schema))
+                                .font(theme::mono(12.0))
+                                .color(p.type_color),
+                        )
+                        .child(
+                            text(grant.privileges.join(", "))
+                                .font(theme::label())
+                                .color(p.text_secondary),
+                        ),
                 );
             }
             for grant in &privileges.table_grants {
-                detail = detail.child(
-                    text(format!(
-                        "{}.{}: {}",
-                        grant.schema,
-                        grant.table,
-                        grant.privileges.join(", ")
-                    ))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
+                card = card.child(
+                    row()
+                        .w_full()
+                        .gap(8.0)
+                        .center_y()
+                        .child(
+                            text(format!("{}.{}", grant.schema, grant.table))
+                                .font(theme::mono(12.0))
+                                .color(p.string),
+                        )
+                        .child(
+                            text(grant.privileges.join(", "))
+                                .font(theme::label())
+                                .color(p.text_secondary),
+                        ),
                 );
             }
+            detail = detail.child(card);
         }
     } else {
-        detail = detail.child(
-            text("Select a role to inspect its memberships and privileges.")
-                .font(type_::BODY)
-                .color(t.text_secondary),
-        );
+        detail = detail
+            .child(el().grow(1.0))
+            .child(
+                col()
+                    .w_full()
+                    .items_center()
+                    .gap(6.0)
+                    .child(icon_el(Icon::User, 26.0, p.text_tertiary))
+                    .child(text("Select a role").font(theme::title()).color(p.text))
+                    .child(
+                        text("Inspect memberships and privileges.")
+                            .font(theme::label())
+                            .color(p.text_secondary),
+                    ),
+            )
+            .child(el().grow(1.0));
     }
 
     body = body.child(
@@ -360,8 +511,4 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .h_full()
         .child(toolbar)
         .child(body)
-}
-
-fn yes_no(v: bool) -> &'static str {
-    if v { "yes" } else { "no" }
 }

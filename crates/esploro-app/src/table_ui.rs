@@ -1,11 +1,9 @@
-use std::borrow::Cow;
-
-use crate::ui::{Ui, ghost_button};
-use crate::{Confirm, ConfirmAction, Esploro, TableView};
-use esploro_core::data::SortDirection;
-use rune::tok::type_;
-use rune::{Align, Cx, El, Tx, col, el, row, text, text_input};
-use rune_kit::{CellCoord, EditableGrid, GridColumn, SortDir};
+use crate::grid_ui;
+use crate::icons::{Icon, icon_el};
+use crate::theme;
+use crate::ui::{Ui, ghost_button, icon_button};
+use crate::{Confirm, ConfirmAction, Esploro, GridTarget, TableView};
+use rune::{Color, Cx, El, Tx, col, el, row, text, text_input};
 
 fn table_for(s: &Esploro, tab_id: u64) -> Option<&TableView> {
     s.tabs
@@ -22,7 +20,7 @@ fn table_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut TableView> {
 }
 
 pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
-    let t = &ui.t;
+    let p = ui.p;
     let Some(view) = table_for(s, tab_id) else {
         return col();
     };
@@ -30,260 +28,308 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
     let mut toolbar = row()
         .key(format!("table-toolbar-{tab_id}"))
         .w_full()
-        .h(40.0)
+        .h(42.0)
         .px(12.0)
         .gap(8.0)
         .center_y()
-        .border_sides([0.0, 0.0, 1.0, 0.0], t.separator);
+        .fill(p.bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .child(icon_el(Icon::Table, 14.0, p.string))
+        .child(
+            row()
+                .gap(0.0)
+                .center_y()
+                .child(
+                    text(format!("{}.", view.schema))
+                        .font(theme::body())
+                        .color(p.text_secondary),
+                )
+                .child(text(view.table.clone()).font(theme::title()).color(p.text)),
+        );
 
-    toolbar = toolbar.child(
-        text(format!("{}.{}", view.schema, view.table))
-            .font(type_::TITLE)
-            .color(t.text)
-            .truncate(),
-    );
-
-    let where_input = text_input(&view.where_input, type_::BODY)
+    let where_input = text_input(&view.where_input, theme::body())
         .key(format!("table-where-{tab_id}"))
         .label("Filter with WHERE")
-        .placeholder("WHERE condition…", t.text_secondary)
-        .color(t.text)
-        .h(28.0)
+        .placeholder("WHERE …", p.text_tertiary)
+        .color(p.text)
+        .h(26.0)
         .px(8.0)
-        .radius(6.0)
-        .fill(t.card)
-        .border(1.0, t.card_border)
-        .focus_border(ui.accent)
-        .w(260.0)
+        .radius(5.0)
+        .fill(p.control)
+        .border(1.0, Color::TRANSPARENT)
+        .focus_border(p.accent.alpha(0.4))
+        .w(240.0)
         .on_edit(move |s: &mut Esploro| &mut table_for_mut(s, tab_id).unwrap().where_input)
         .on_submit(move |s: &mut Esploro, _tx: &mut Tx| s.apply_table_where(tab_id));
 
+    let run_button = el()
+        .key(format!("table-apply-where-{tab_id}"))
+        .role("button")
+        .label("Apply WHERE and run query")
+        .focusable(true)
+        .press_on_return()
+        .cursor(rune::Cursor::Pointer)
+        .h(26.0)
+        .px(10.0)
+        .gap(5.0)
+        .center_y()
+        .radius(5.0)
+        .fill(p.success.alpha(0.16))
+        .border(1.0, p.success.alpha(0.4))
+        .hover_fill(p.success.alpha(0.24))
+        .on_press(move |s: &mut Esploro| s.apply_table_where(tab_id))
+        .child(icon_el(Icon::Play, 11.0, p.success))
+        .child(text("Run").font(theme::label()).color(p.success));
+
     toolbar = toolbar
         .child(where_input)
-        .child(
-            ghost_button(ui, format!("table-apply-where-{tab_id}"), "Apply")
-                .on_press(move |s: &mut Esploro| s.apply_table_where(tab_id)),
-        )
+        .child(run_button)
         .child(el().grow(1.0));
 
     if view.loading {
-        toolbar = toolbar.child(text("Loading…").font(type_::LABEL).color(t.text_secondary));
-    }
-
-    if let Some(data) = &view.data {
-        let mut info = format!(
-            "Page {} · {} rows · {} ms",
-            view.page + 1,
-            data.rows.len(),
-            data.execution_ms
-        );
-        if let Some(count) = &view.count {
-            info = format!(
-                "Total {}{} · {}",
-                count.count,
-                if count.is_estimate { " (est.)" } else { "" },
-                info
-            );
-        }
-        toolbar = toolbar.child(text(info).font(type_::LABEL).color(t.text_secondary));
-    }
-
-    if let Some(row_index) = view.selected_row {
         toolbar = toolbar.child(
-            ghost_button(ui, format!("table-delete-row-{tab_id}"), "Delete Row").on_press(
-                move |s: &mut Esploro| {
-                    s.confirm = Some(Confirm {
-                        title: "Delete row?".into(),
-                        detail: "This deletes the selected row from the table.".into(),
-                        action: ConfirmAction::DeleteRow {
-                            tab_id,
-                            schema: String::new(),
-                            table: String::new(),
-                            row: row_index,
-                        },
-                    });
-                },
-            ),
+            text("Loading…")
+                .font(theme::label())
+                .color(p.text_secondary),
         );
     }
 
-    toolbar = toolbar
-        .child(
-            ghost_button(ui, format!("table-prev-{tab_id}"), "Prev")
-                .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, false)),
+    if let Some(session) = &s.session {
+        toolbar = toolbar
+            .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
+            .child(
+                text(session.label.clone())
+                    .font(theme::label())
+                    .color(p.text_secondary),
+            );
+    }
+    toolbar = toolbar.child(
+        icon_button(
+            ui,
+            format!("table-refresh-{tab_id}"),
+            "Refresh",
+            Icon::Refresh,
         )
-        .child(
-            ghost_button(ui, format!("table-next-{tab_id}"), "Next")
-                .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, true)),
-        )
-        .child(
-            ghost_button(ui, format!("table-refresh-{tab_id}"), "Refresh")
-                .on_press(move |s: &mut Esploro| s.load_table(tab_id)),
-        );
+        .on_press(move |s: &mut Esploro| s.load_table(tab_id)),
+    );
 
     let mut body = col()
         .key(format!("table-body-{tab_id}"))
         .w_full()
         .grow(1.0)
-        .min_h(0.0);
+        .min_h(0.0)
+        .fill(p.bg);
+
+    if !view.raw_where.trim().is_empty() {
+        let raw = view.raw_where.clone();
+        body = body.child(
+            row()
+                .w_full()
+                .px(12.0)
+                .py(5.0)
+                .gap(6.0)
+                .center_y()
+                .fill(p.accent.alpha(0.06))
+                .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+                .child(
+                    row()
+                        .h(22.0)
+                        .px(8.0)
+                        .gap(5.0)
+                        .center_y()
+                        .radius(11.0)
+                        .fill(p.accent.alpha(0.12))
+                        .child(text("WHERE").font(theme::label()).color(p.accent))
+                        .child(
+                            text(raw.clone())
+                                .font(theme::mono(11.0))
+                                .color(p.accent)
+                                .truncate(),
+                        )
+                        .child(
+                            el().size(14.0, 14.0)
+                                .center()
+                                .radius(7.0)
+                                .hover_fill(p.accent.alpha(0.2))
+                                .on_press(move |s: &mut Esploro| {
+                                    if let Some(v) = table_for_mut(s, tab_id) {
+                                        v.raw_where.clear();
+                                        v.where_input.replace_text("");
+                                        v.page = 0;
+                                    }
+                                    s.load_table(tab_id);
+                                })
+                                .child(icon_el(Icon::X, 9.0, p.accent)),
+                        ),
+                )
+                .child(el().grow(1.0))
+                .child(
+                    text("Filter applied")
+                        .font(theme::label())
+                        .color(p.text_tertiary),
+                ),
+        );
+    }
 
     if let Some(error) = &view.error {
         body = body.child(
-            text(error.clone())
-                .font(type_::LABEL)
-                .color(rune::oklch(0.58, 0.19, 25.0))
-                .padding(10.0),
+            col()
+                .key(format!("table-error-{tab_id}"))
+                .w_full()
+                .gap(6.0)
+                .padding(16.0)
+                .child(
+                    row()
+                        .gap(8.0)
+                        .center_y()
+                        .child(icon_el(Icon::X, 14.0, p.danger))
+                        .child(text("Query failed").font(theme::title()).color(p.text)),
+                )
+                .child(
+                    text(error.clone())
+                        .font(theme::mono(12.0))
+                        .color(p.danger)
+                        .wrap(),
+                ),
         );
     }
 
     if let Some(data) = &view.data {
         if data.columns.is_empty() {
-            body = body.child(
-                text("No columns returned.")
-                    .font(type_::BODY)
-                    .color(t.text_secondary)
-                    .padding(16.0),
-            );
+            body = body.child(empty_state(
+                ui,
+                Icon::Grid,
+                "No columns returned",
+                "This query returned no columns.",
+            ));
         } else {
-            let columns: Vec<GridColumn> = data
-                .columns
-                .iter()
-                .enumerate()
-                .map(|(index, column)| {
-                    let mut c = GridColumn::new(format!("c{index}"), column.name.clone())
-                        .width(180.0)
-                        .sortable();
-                    c = c.align(match column.data_type.as_str() {
-                        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8"
-                        | "numeric" | "decimal" | "real" | "double precision" | "float4"
-                        | "float8" | "int" | "tinyint" | "mediumint" | "bigint unsigned"
-                        | "int unsigned" => Align::End,
-                        _ => Align::Start,
-                    });
-                    c
-                })
-                .collect();
-            let total_width = 180.0 * data.columns.len() as f32;
+            let prefix = view.key.clone();
+            body = body.child(grid_ui::view(s, ui, GridTarget::Table(tab_id), &prefix));
 
-            let grid = EditableGrid::new(
-                move |s: &Esploro| &table_for(s, tab_id).unwrap().grid,
-                move |s: &mut Esploro| &mut table_for_mut(s, tab_id).unwrap().grid,
-                move |s: &Esploro| {
-                    table_for(s, tab_id)
-                        .and_then(|v| v.data.as_ref())
-                        .map(|d| d.rows.len())
-                        .unwrap_or(0)
-                },
-                move |s: &Esploro, index| {
-                    let page = table_for(s, tab_id).map(|v| v.page).unwrap_or(0);
-                    Cow::Owned(format!("row-{}-{index}", page))
-                },
-            )
-            .name(format!("{} rows", view.table))
-            .columns(columns)
-            .cell_text(move |s: &Esploro, row, col| {
-                let Some(view) = table_for(s, tab_id) else {
-                    return String::new();
-                };
-                let Some(data) = &view.data else {
-                    return String::new();
-                };
-                let Some(index) = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok())
-                else {
-                    return String::new();
-                };
-                data.rows
-                    .get(row)
-                    .and_then(|r| r.get(index))
-                    .map(|cell| cell.display())
-                    .unwrap_or_default()
-            })
-            .on_commit_cell(move |s: &mut Esploro, edit, _kind, _tx| {
-                s.table_commit_cell(tab_id, edit.coord.row, edit.coord.col, edit.value);
-            })
-            .on_select(move |s: &mut Esploro, coord: CellCoord, _tx: &mut Tx| {
-                if let Some(view) = table_for_mut(s, tab_id) {
-                    view.selected_row = Some(coord.row);
-                }
-            })
-            .on_sort(
-                move |s: &mut Esploro, col, dir: Option<SortDir>, _tx: &mut Tx| {
-                    let name = {
-                        let Some(view) = table_for(s, tab_id) else {
-                            return;
-                        };
-                        let Some(data) = &view.data else { return };
-                        let index = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok());
-                        match index.and_then(|i| data.columns.get(i)) {
-                            Some(column) => column.name.clone(),
-                            None => return,
-                        }
-                    };
-                    let direction = match dir {
-                        Some(SortDir::Descending) => SortDirection::Desc,
-                        _ => SortDirection::Asc,
-                    };
-                    s.set_table_sort(tab_id, &name, direction);
-                },
-            )
-            .zebra(true)
-            .page_rows(10)
-            .build(s, &ui.kit);
-
-            let hscroll = el()
-                .key(format!("table-hscroll-{tab_id}"))
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .scroll_x()
-                .child(
-                    col()
-                        .key(format!("table-width-{tab_id}"))
-                        .w((total_width + 16.0).max(256.0))
-                        .h_full()
-                        .min_h(0.0)
-                        .padding(8.0)
-                        .child(grid.h_full().grow(1.0).min_h(0.0)),
-                );
-            body = body.child(hscroll);
-
-            let footer = row()
+            let start = view.page * view.page_size + 1;
+            let end = view.page * view.page_size + data.rows.len() as u32;
+            let total = view
+                .count
+                .as_ref()
+                .map(|c| format!("{}{}", c.count, if c.is_estimate { " (est.)" } else { "" }))
+                .unwrap_or_else(|| format!("{}+", end));
+            let mut footer = row()
                 .key(format!("table-footer-{tab_id}"))
                 .w_full()
-                .h(30.0)
+                .h(32.0)
                 .px(12.0)
                 .gap(8.0)
                 .center_y()
-                .border_sides([1.0, 0.0, 0.0, 0.0], t.separator)
+                .fill(p.bg)
+                .border_sides([1.0, 0.0, 0.0, 0.0], p.separator)
                 .child(
                     text(format!(
-                        "{} · {} columns · double-click a cell to edit",
-                        if view.page == 0 {
-                            "First page"
-                        } else {
-                            "Paged"
-                        },
-                        data.columns.len()
+                        "Showing {}–{} of {} rows · {} ms",
+                        if data.rows.is_empty() { 0 } else { start },
+                        if data.rows.is_empty() { 0 } else { end },
+                        total,
+                        data.execution_ms
                     ))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
+                    .font(theme::label())
+                    .color(p.text_secondary),
+                )
+                .child(el().grow(1.0));
+
+            if let Some(row_index) = view.selected_row {
+                footer = footer
+                    .child(
+                        ghost_button(ui, format!("table-copy-json-{tab_id}"), "Copy JSON")
+                            .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                                if let Some(view) = table_for(s, tab_id)
+                                    && let Some(text) = row_json(view, row_index)
+                                {
+                                    tx.copy(text);
+                                    s.toast("Row copied as JSON", false);
+                                }
+                            }),
+                    )
+                    .child(
+                        ghost_button(ui, format!("table-copy-csv-{tab_id}"), "Copy CSV").on_press(
+                            move |s: &mut Esploro, tx: &mut Tx| {
+                                if let Some(view) = table_for(s, tab_id)
+                                    && let Some(text) = row_csv(view, row_index)
+                                {
+                                    tx.copy(text);
+                                    s.toast("Row copied as CSV", false);
+                                }
+                            },
+                        ),
+                    )
+                    .child(
+                        ghost_button(ui, format!("table-delete-row-{tab_id}"), "Delete Row")
+                            .on_press(move |s: &mut Esploro| {
+                                s.confirm = Some(Confirm {
+                                    title: "Delete row?".into(),
+                                    detail: "This deletes the selected row from the table.".into(),
+                                    action: ConfirmAction::DeleteRow {
+                                        tab_id,
+                                        schema: String::new(),
+                                        table: String::new(),
+                                        row: row_index,
+                                    },
+                                });
+                            }),
+                    );
+            }
+
+            footer = footer
+                .child(
+                    row()
+                        .key(format!("table-prev-{tab_id}"))
+                        .role("button")
+                        .label("Previous page")
+                        .focusable(true)
+                        .press_on_return()
+                        .cursor(rune::Cursor::Pointer)
+                        .h(24.0)
+                        .px(8.0)
+                        .gap(4.0)
+                        .center_y()
+                        .radius(5.0)
+                        .hover_fill(p.hover)
+                        .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, false))
+                        .child(icon_el(Icon::ChevronLeft, 10.0, p.text_tertiary))
+                        .child(text("Prev").font(theme::label()).color(p.text_secondary)),
+                )
+                .child(
+                    row()
+                        .key(format!("table-next-{tab_id}"))
+                        .role("button")
+                        .label("Next page")
+                        .focusable(true)
+                        .press_on_return()
+                        .cursor(rune::Cursor::Pointer)
+                        .h(24.0)
+                        .px(8.0)
+                        .gap(4.0)
+                        .center_y()
+                        .radius(5.0)
+                        .hover_fill(p.hover)
+                        .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, true))
+                        .child(text("Next").font(theme::label()).color(p.text_secondary))
+                        .child(icon_el(Icon::ChevronRight, 10.0, p.text_tertiary)),
                 );
             body = body.child(footer);
         }
     } else if view.loading {
-        body = body.child(
-            text("Loading table data…")
-                .font(type_::BODY)
-                .color(t.text_secondary)
-                .padding(16.0),
-        );
+        body = body.child(empty_state(
+            ui,
+            Icon::Table,
+            "Loading table data…",
+            "Fetching rows from the database.",
+        ));
     } else {
-        body = body.child(
-            text("No data loaded.")
-                .font(type_::BODY)
-                .color(t.text_secondary)
-                .padding(16.0),
-        );
+        body = body.child(empty_state(
+            ui,
+            Icon::Table,
+            "No data loaded",
+            "Refresh to query this table.",
+        ));
     }
 
     col()
@@ -292,6 +338,22 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .h_full()
         .child(toolbar)
         .child(body)
+}
+
+fn empty_state(ui: &Ui, icon: Icon, title: &str, detail: &str) -> El {
+    let p = ui.p;
+    col()
+        .w_full()
+        .h_full()
+        .center()
+        .gap(6.0)
+        .child(icon_el(icon, 26.0, p.text_tertiary))
+        .child(text(title.to_string()).font(theme::title()).color(p.text))
+        .child(
+            text(detail.to_string())
+                .font(theme::label())
+                .color(p.text_secondary),
+        )
 }
 
 fn row_json(view: &TableView, row: usize) -> Option<String> {

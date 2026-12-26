@@ -1,5 +1,5 @@
 use crate::ui;
-use crate::{ConfirmAction, Esploro, SettingsSection};
+use crate::{ConfirmAction, Esploro, GridTarget, SettingsSection};
 use rune::{Env, Runtime};
 use std::path::PathBuf;
 
@@ -214,4 +214,181 @@ fn toast_renders_and_dismisses_on_press() {
     assert!(rt.find("toast").is_some());
     click(&mut rt, "toast");
     assert!(rt.state.toast.is_none());
+}
+
+#[test]
+fn demo_connects_loads_mock_schema_and_table() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        tx.instant();
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.session.as_ref().is_some_and(|s| s.demo));
+    assert_eq!(
+        rt.state.tree.schemas,
+        vec!["shop".to_string(), "public".to_string()]
+    );
+    assert!(rt.state.tree.objects.contains_key("shop"));
+    let objects = rt.state.tree.objects.get("shop").unwrap();
+    assert!(objects.tables.iter().any(|t| t.name == "orders"));
+    assert!(rt.find("tree-open-shop-orders").is_some());
+    rt.update(|s, tx| {
+        s.open_table("shop".into(), "orders".into());
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let view = rt
+        .state
+        .tabs
+        .iter()
+        .find_map(|t| t.table())
+        .expect("orders table tab");
+    let data = view.data.as_ref().expect("table data");
+    assert_eq!(data.rows.len(), 120);
+    assert_eq!(data.columns.len(), 8);
+    assert_eq!(data.columns[3].name, "order_status");
+    assert!(data.columns[3].is_enum);
+    let prefix = view.key.clone();
+    assert!(rt.find(&format!("{prefix}-cell-0-3")).is_some());
+}
+
+#[test]
+fn demo_edits_and_queries_mock_data() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        s.tabs.clear();
+        s.active = 0;
+        s.open_table("shop".into(), "orders".into());
+        tx.instant();
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let table_tab = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.table().is_some())
+        .unwrap()
+        .id;
+    rt.update(|s, tx| {
+        s.grid_commit(GridTarget::Table(table_tab), 0, 4, "Edited note".into());
+        s.open_query_tab("Query", None, None);
+        tx.instant();
+    });
+    let query_tab = rt.state.tabs.last().unwrap().id;
+    rt.update(|s, tx| {
+        let q = s.tabs.iter_mut().find(|t| t.id == query_tab).and_then(|t| t.query_mut()).unwrap();
+        q.sql.replace_text("select order_id, order_status from shop.orders where order_status = 'PENDING' order by order_id limit 5");
+        s.run_query(query_tab);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let query = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.id == query_tab)
+        .and_then(|t| t.query())
+        .unwrap();
+    assert_eq!(query.results.len(), 1);
+    assert_eq!(query.results[0].result.rows.len(), 5);
+    assert_eq!(query.results[0].result.columns.len(), 2);
+    for row in &query.results[0].result.rows {
+        assert_eq!(row[1].display(), "PENDING");
+    }
+    let table = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(
+        table.data.as_ref().unwrap().rows[0][4].display(),
+        "Edited note"
+    );
+}
+
+#[test]
+fn demo_roles_list_and_select() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        s.open_roles();
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let roles_tab = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.roles().is_some())
+        .unwrap()
+        .id;
+    assert_eq!(
+        rt.state
+            .tabs
+            .iter()
+            .find(|t| t.id == roles_tab)
+            .and_then(|t| t.roles())
+            .unwrap()
+            .roles
+            .len(),
+        3
+    );
+    rt.update(|s, tx| {
+        s.select_role(roles_tab, "app_owner".into());
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let roles = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.id == roles_tab)
+        .and_then(|t| t.roles())
+        .unwrap();
+    assert!(
+        roles
+            .members
+            .as_ref()
+            .unwrap()
+            .member_of
+            .contains(&"app_readonly".to_string())
+    );
+    assert!(
+        roles
+            .privileges
+            .as_ref()
+            .unwrap()
+            .table_grants
+            .iter()
+            .any(|g| g.table == "orders")
+    );
+}
+
+#[test]
+fn demo_query_reports_unsupported_sql() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        tx.instant();
+    });
+    let tab_id = rt.state.tabs.last().unwrap().id;
+    rt.update(|s, tx| {
+        let q = s
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.query_mut())
+            .unwrap();
+        q.sql.replace_text("delete from shop.orders");
+        s.run_query(tab_id);
+        tx.instant();
+    });
+    let query = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.id == tab_id)
+        .and_then(|t| t.query())
+        .unwrap();
+    assert!(query.results[0].result.error.is_some());
 }

@@ -17,18 +17,40 @@ Esploro is moving from Tauri 2 + React to a single native Rust binary drawn with
 Rune requires. Rune dependencies are pinned to one git revision in the workspace
 `Cargo.toml`.
 
+## Local development
+
+```sh
+make dev
+```
+
+This runs `cargo run -p esploro-app`. The sidebar and welcome screen include **Atelier Demo**,
+a built-in mock database (`atelier_demo`) with schemas `shop` and `public`. It has tables
+`shop.orders` (120 rows), `shop.customers`, `shop.products`, `shop.order_items`,
+`shop.categories`, the view `shop.recent_orders`, a sequence, a function, and roles. Clicking
+it opens the schema tree and a query tab. Table paging, sorting, WHERE filters, cell edits,
+row delete, copy as JSON/CSV, and SQL `SELECT` queries (columns, WHERE, ORDER BY, LIMIT)
+work against the mock data. Nothing is written to `connections.json` or Keychain.
+
+```sh
+cargo run -p esploro-app
+```
+
+Use `ESPLORO_APP_DATA_DIR=/tmp/esploro-dev` to keep saved connections and preferences away
+from installed app data.
+
 ## Commands
 
 ```sh
+make dev
 cargo test -p esploro-core --lib
 cargo test -p esploro-app --lib
-cargo run -p esploro-app
+cargo run -p esploro-app -- --scene demo --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene dark-demo --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene table --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene query --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene form --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene settings --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene table --tree /tmp/esploro-tree.json
-ESPLORO_APP_DATA_DIR=/tmp/esploro-dev cargo run -p esploro-app
 ```
 
 `ESPLORO_APP_DATA_DIR` points the Rune app at a throwaway app-data directory so tests and
@@ -41,7 +63,11 @@ Tauri app.
 ## State and async model
 
 - One owned `Esploro` struct holds shell, connections, session, schema tree, tabs, settings,
-  license, MCP, saved queries, and overlays.
+  license, MCP, saved queries, demo database, and overlays.
+- `theme.rs` maps the Tairiki light/dark tokens from `src/styles/tokens.css` onto a Rune
+  palette and `rune-kit` `Kit` (including a SQL syntax theme). `icons.rs` draws the vector
+  icons. The shell uses a 38px top bar, 260px sidebar, tab strip, 22px status bar, and
+  sidebar/content two-layer surfaces.
 - Tabs own their document/result state. Table views own a `GridEditState` keyed per tab;
   query results own a `TableState` per result set.
 - Backend work runs on one shared Tokio runtime started with the app. Results apply on the
@@ -58,9 +84,12 @@ Tauri app.
 - Sidebar connection list and schema tree with lazy object and column loads.
 - Connection form with PostgreSQL/MySQL driver switch, SSL mode cycle, socket, folder,
   Keychain password, test connection, save, delete confirmation.
-- Table viewer with server paging, WHERE filter input, total count, sorting, cell editing
-  with primary-key/ctid conditions, delete row confirmation, JSON/CSV row copy, and a
-  horizontally scrollable virtualized grid (`rune-kit` `EditableGrid`).
+- Table viewer with server paging, WHERE filter chip, total count, sorting, cell editing
+  with primary-key/ctid conditions, delete row confirmation, JSON/CSV row copy, and a custom
+  virtualized grid (`grid_ui.rs`) with sticky header, row-number gutter, primary-key icons,
+  type badges, NULL/boolean/number coloring, enum chips, selection ring, and inline editor.
+- Built-in **Atelier Demo** mock database with mock storefront tables, schema tree data,
+  roles, read/write table operations, and a small `SELECT` SQL evaluator.
 - Query tabs on `rune-kit` `CodeEditor` with SQL highlighting, line numbers, active line,
   word wrap, save/save-as name, run, and virtualized result grids.
 - Roles tab: role list, properties, memberships, privileges, create role, drop role.
@@ -69,7 +98,8 @@ Tauri app.
 - Native menu items and keyboard shortcuts for new connection, new query, roles, settings,
   command palette, theme toggle.
 - Headless tests for connection form, validation, typing, settings navigation and theme,
-  table cell editing, query warning, delete confirmation, command palette, and toast.
+  table cell editing, query warning, delete confirmation, command palette, toast, demo
+  connection/schema/table, demo edits and queries, demo roles, and unsupported demo SQL.
 
 ## Known gaps before replacing Tauri
 

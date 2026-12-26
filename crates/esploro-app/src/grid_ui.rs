@@ -1,0 +1,463 @@
+use esploro_core::data::{CellValue, ResultColumn};
+use rune::{Color, Cursor, El, GrowthSpec, TextStyle, Tx, col, el, row, text, text_input};
+
+use crate::Esploro;
+use crate::icons::{Icon, icon_el};
+use crate::theme::{self, Palette};
+use crate::ui::Ui;
+
+pub const ROW_H: f32 = 30.0;
+pub const HEAD_H: f32 = 34.0;
+pub const GUTTER_W: f32 = 46.0;
+
+pub fn column_width(column: &ResultColumn) -> f32 {
+    let name = column.name.to_lowercase();
+    if column.is_primary_key || name.ends_with("_id") {
+        208.0
+    } else if name.contains("email") || name.contains("contact") {
+        224.0
+    } else if name.contains("note") || name.contains("description") {
+        220.0
+    } else if name.contains("created") || name.contains("shipped") || name.contains("updated") {
+        196.0
+    } else if column.data_type == "boolean" {
+        110.0
+    } else if matches!(
+        column.data_type.as_str(),
+        "smallint" | "integer" | "bigint" | "int2" | "int4" | "int8" | "int"
+    ) {
+        112.0
+    } else if matches!(
+        column.data_type.as_str(),
+        "numeric" | "decimal" | "real" | "double precision" | "float4" | "float8"
+    ) {
+        120.0
+    } else {
+        176.0
+    }
+}
+
+fn short_type(data_type: &str) -> &str {
+    match data_type {
+        "character varying" => "varchar",
+        "character" => "char",
+        "timestamp with time zone" => "timestamptz",
+        "timestamp without time zone" => "timestamp",
+        "double precision" => "double",
+        "boolean" => "bool",
+        other => other,
+    }
+}
+
+fn type_color(p: Palette, data_type: &str) -> Color {
+    let dt = data_type.to_lowercase();
+    if dt.contains("int")
+        || dt.contains("numeric")
+        || dt.contains("decimal")
+        || dt.contains("float")
+        || dt.contains("double")
+        || dt.contains("real")
+        || dt.contains("money")
+    {
+        p.number
+    } else if dt.contains("date") || dt.contains("time") {
+        p.type_color
+    } else if dt.contains("bool") {
+        p.special
+    } else if dt == "json" || dt == "jsonb" {
+        p.number
+    } else if dt.contains("uuid")
+        || dt.contains("char")
+        || dt.contains("text")
+        || dt.contains("enum")
+    {
+        p.keyword
+    } else {
+        p.text_secondary
+    }
+}
+
+fn enum_color(p: Palette, value: &str) -> Color {
+    let colors = [
+        p.enum_color,
+        p.keyword,
+        p.type_color,
+        p.string,
+        p.number,
+        p.special,
+        p.accent,
+        p.warning,
+    ];
+    let hash = value.bytes().fold(0usize, |acc, b| {
+        acc.wrapping_mul(31).wrapping_add(b as usize)
+    });
+    colors[hash % colors.len()]
+}
+
+fn badge(_p: Palette, label: &str, color: Color) -> El {
+    row()
+        .h(16.0)
+        .px(5.0)
+        .center_y()
+        .radius(3.0)
+        .fill(color.alpha(0.14))
+        .border(1.0, color.alpha(0.28))
+        .child(text(label).font(theme::mono_medium(10.0)).color(color))
+}
+
+fn cell_content(p: Palette, column: &ResultColumn, cell: &CellValue) -> El {
+    match cell {
+        CellValue::Null => text("NULL")
+            .font(theme::mono(12.0))
+            .color(p.text_tertiary)
+            .truncate(),
+        CellValue::Bool(v) => text(if *v { "true" } else { "false" })
+            .font(theme::mono(12.0))
+            .color(if *v { p.success } else { p.text_secondary })
+            .truncate(),
+        CellValue::Int(v) => text(v.to_string())
+            .font(theme::mono(12.0))
+            .color(p.number)
+            .truncate(),
+        CellValue::Float(v) => text(format_float(*v))
+            .font(theme::mono(12.0))
+            .color(p.number)
+            .truncate(),
+        CellValue::Json(v) => text(v.to_string())
+            .font(theme::mono(12.0))
+            .color(p.number)
+            .truncate(),
+        CellValue::Other(v) => text(v.clone())
+            .font(theme::mono(12.0))
+            .color(p.text)
+            .truncate(),
+        CellValue::Truncated(t) => text(format!("{}  ·  {} bytes", t.value, t.original_bytes))
+            .font(theme::mono(12.0))
+            .color(p.text_secondary)
+            .truncate(),
+        CellValue::Text(v) => {
+            if column.is_enum {
+                let color = enum_color(p, v);
+                badge(p, v, color)
+            } else {
+                text(v.clone())
+                    .font(theme::mono(12.0))
+                    .color(p.text)
+                    .truncate()
+            }
+        }
+    }
+}
+
+fn format_float(v: f64) -> String {
+    if v.fract() == 0.0 {
+        format!("{v:.2}")
+    } else {
+        let s = format!("{v:.4}");
+        s.trim_end_matches('0').trim_end_matches('.').to_string()
+    }
+}
+
+fn target_columns(s: &Esploro, target: crate::GridTarget) -> &[ResultColumn] {
+    match target {
+        crate::GridTarget::Table(tab_id) => s
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table())
+            .and_then(|v| v.data.as_ref())
+            .map(|d| d.columns.as_slice())
+            .unwrap_or(&[]),
+        crate::GridTarget::Result(tab_id, index) => s
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.query())
+            .and_then(|q| q.results.get(index))
+            .map(|r| r.result.columns.as_slice())
+            .unwrap_or(&[]),
+    }
+}
+
+fn target_rows(s: &Esploro, target: crate::GridTarget) -> &[Vec<CellValue>] {
+    match target {
+        crate::GridTarget::Table(tab_id) => s
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table())
+            .and_then(|v| v.data.as_ref())
+            .map(|d| d.rows.as_slice())
+            .unwrap_or(&[]),
+        crate::GridTarget::Result(tab_id, index) => s
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.query())
+            .and_then(|q| q.results.get(index))
+            .map(|r| r.result.rows.as_slice())
+            .unwrap_or(&[]),
+    }
+}
+
+fn target_sort(s: &Esploro, target: crate::GridTarget) -> Option<&str> {
+    match target {
+        crate::GridTarget::Table(tab_id) => s
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table())
+            .and_then(|v| v.sort_column.as_deref()),
+        _ => None,
+    }
+}
+
+pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El {
+    let p = ui.p;
+    let prefix = prefix.to_string();
+    let columns = target_columns(s, target);
+    let rows = target_rows(s, target);
+    if columns.is_empty() {
+        return col();
+    }
+    let widths: Vec<f32> = columns.iter().map(column_width).collect();
+    let total: f32 = GUTTER_W + widths.iter().sum::<f32>();
+    let sort_col = target_sort(s, target).map(str::to_owned);
+
+    let mut header = row()
+        .key(format!("{prefix}-header"))
+        .w(total)
+        .h(HEAD_H)
+        .fill(p.bg)
+        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .sticky_top(0.0)
+        .child(
+            row()
+                .w(GUTTER_W)
+                .h(HEAD_H)
+                .sticky_left(0.0)
+                .fill(p.bg)
+                .border_sides([0.0, 1.0, 0.0, 0.0], p.separator),
+        );
+
+    for (index, column) in columns.iter().enumerate() {
+        let theme_color = type_color(p, &column.data_type);
+        let mut head = row()
+            .key(format!("{prefix}-head-{index}"))
+            .w(widths[index])
+            .h(HEAD_H)
+            .px(10.0)
+            .gap(6.0)
+            .center_y()
+            .border_sides([0.0, 1.0, 0.0, 0.0], p.separator)
+            .clip_soft(0.0);
+        if column.is_primary_key {
+            head = head.child(icon_el(Icon::Key, 11.0, p.warning));
+        }
+        if sort_col.as_deref() == Some(column.name.as_str()) {
+            head = head.child(icon_el(Icon::ChevronDown, 10.0, p.accent));
+        }
+        head = head
+            .child(
+                text(column.name.clone())
+                    .font(theme::label())
+                    .color(p.text)
+                    .truncate(),
+            )
+            .child(el().grow(1.0))
+            .child(badge(p, short_type(&column.data_type), theme_color));
+        if matches!(target, crate::GridTarget::Table(_)) {
+            let name = column.name.clone();
+            head = head.cursor(Cursor::Pointer).hover_fill(p.hover).on_press(
+                move |s: &mut Esploro, _tx: &mut Tx| {
+                    s.grid_sort(target, &name);
+                },
+            );
+        }
+        header = header.child(head);
+    }
+
+    let row_count = rows.len();
+    let columns_owned: Vec<ResultColumn> = columns.to_vec();
+    let widths_owned = widths.clone();
+    let key_prefix = prefix.clone();
+    let row_prefix = prefix.clone();
+    let rows_el = col()
+        .key(format!("{prefix}-rows"))
+        .w(total)
+        .growth(GrowthSpec::default())
+        .virtual_rows(
+            row_count,
+            ROW_H,
+            move |_: &Esploro, i| format!("{key_prefix}-row-{i}").into(),
+            move |s: &Esploro, i| {
+                row_view(
+                    s,
+                    p,
+                    target,
+                    &row_prefix,
+                    i,
+                    &columns_owned,
+                    &widths_owned,
+                    total,
+                )
+            },
+        );
+
+    let content = col()
+        .key(format!("{prefix}-content"))
+        .w(total)
+        .child(header)
+        .child(rows_el);
+
+    col()
+        .key(format!("{prefix}-scroll"))
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll_xy()
+        .child(content)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn row_view(
+    s: &Esploro,
+    p: Palette,
+    target: crate::GridTarget,
+    prefix: &str,
+    row_index: usize,
+    columns: &[ResultColumn],
+    widths: &[f32],
+    total: f32,
+) -> El {
+    let p = &p;
+    let rows = target_rows(s, target);
+    let Some(row_cells) = rows.get(row_index) else {
+        return row();
+    };
+    let selected = s.grid_selected(target);
+    let editing = s.grid_editing(target);
+    let row_selected = selected.is_some_and(|(r, _)| r == row_index);
+    let mut line = row()
+        .key(format!("{prefix}-row-{row_index}"))
+        .w(total)
+        .h(ROW_H)
+        .fill(if row_selected {
+            p.accent.alpha(0.055)
+        } else {
+            Color::TRANSPARENT
+        })
+        .hover_fill(p.hover);
+
+    line = line.child(
+        row()
+            .w(GUTTER_W)
+            .h(ROW_H)
+            .pr(8.0)
+            .justify_end()
+            .center_y()
+            .sticky_left(0.0)
+            .fill(if row_selected {
+                p.bg.mix(p.accent, 0.08)
+            } else {
+                p.bg
+            })
+            .border_sides([0.0, 1.0, 0.0, 0.0], p.separator)
+            .child(
+                text((row_index + 1).to_string())
+                    .font(theme::mono(11.0))
+                    .color(if row_selected {
+                        p.accent
+                    } else {
+                        p.text_tertiary
+                    }),
+            ),
+    );
+
+    for (col_index, column) in columns.iter().enumerate() {
+        let cell = row_cells.get(col_index);
+        let is_selected = selected == Some((row_index, col_index));
+        let is_editing = editing == Some((row_index, col_index));
+        let mut cell_el = row()
+            .key(format!("{prefix}-cell-{row_index}-{col_index}"))
+            .role("gridcell")
+            .w(widths[col_index])
+            .h(ROW_H)
+            .px(10.0)
+            .center_y()
+            .clip_soft(0.0)
+            .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle)
+            .fill(if is_selected {
+                p.accent.alpha(0.16)
+            } else {
+                Color::TRANSPARENT
+            })
+            .border(
+                1.0,
+                if is_selected {
+                    p.accent
+                } else {
+                    Color::TRANSPARENT
+                },
+            );
+
+        if is_editing {
+            if let Some(editor) = s.grid_editor(target) {
+                cell_el = cell_el.px(2.0).child(
+                    text_input(editor, theme::mono(12.0))
+                        .single_line()
+                        .key(format!("{prefix}-editor"))
+                        .label(format!("Edit {}", column.name))
+                        .color(p.text)
+                        .h(ROW_H - 4.0)
+                        .px(8.0)
+                        .radius(5.0)
+                        .fill(p.bg)
+                        .border(1.0, p.accent)
+                        .focus_border(p.accent)
+                        .grow(1.0)
+                        .autofocus()
+                        .on_edit(move |s: &mut Esploro| s.grid_editor_mut(target).unwrap())
+                        .on_submit(move |s: &mut Esploro, tx: &mut Tx| {
+                            if let Some((r, c)) = s.grid_editing(target) {
+                                let value = s
+                                    .grid_editor(target)
+                                    .map(|e| e.text.clone())
+                                    .unwrap_or_default();
+                                s.grid_commit(target, r, c, value);
+                            }
+                            tx.instant();
+                        }),
+                );
+            }
+        } else {
+            if let Some(cell) = cell {
+                cell_el = cell_el.child(cell_content(*p, column, cell));
+            }
+            let col_name = column.name.clone();
+            cell_el =
+                cell_el
+                    .cursor(Cursor::Pointer)
+                    .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                        if tx.press_clicks() == 2 && matches!(target, crate::GridTarget::Table(_)) {
+                            s.grid_select(target, row_index, col_index);
+                            s.grid_begin_edit(target, row_index, col_index);
+                        } else {
+                            s.grid_select(target, row_index, col_index);
+                        }
+                        tx.instant();
+                    });
+            let _ = col_name;
+        }
+        line = line.child(cell_el);
+    }
+    line
+}
+
+pub fn selected_text(s: &Esploro, target: crate::GridTarget) -> Option<String> {
+    let (row, col) = s.grid_selected(target)?;
+    s.grid_cell_value(target, row, col)
+}
+
+#[allow(dead_code)]
+fn _unused(_: TextStyle, _: &dyn Fn(&CellValue) -> bool) {}
