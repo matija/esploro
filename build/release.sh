@@ -38,6 +38,9 @@ if [[ "$RESUME_AFTER_STAPLING" == false ]]; then
   [[ -d dist/Esploro.app ]] || { err "dist/Esploro.app not found"; exit 1; }
   rm -f "$DMG"
   hdiutil create -volname "Esploro" -srcfolder dist/Esploro.app -ov -format UDZO "$DMG" >/dev/null
+  step "Signing $(basename "$DMG")..."
+  codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG"
+  codesign --verify --verbose=2 "$DMG"
   ok "Built ${_c_dim}$DMG${_c_reset}"
   notarize_dmg "$DMG"
 else

@@ -20,6 +20,9 @@ NOTARIZE=1 TARGET=x86_64-apple-darwin SIGN_IDENTITY="$APPLE_SIGNING_IDENTITY" ba
 DMG="dist/Esploro_${RELEASE_VERSION}_x64.dmg"
 rm -f "$DMG"
 hdiutil create -volname "Esploro" -srcfolder dist/Esploro.app -ov -format UDZO "$DMG" >/dev/null
+step "Signing $(basename "$DMG")..."
+codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$DMG"
+codesign --verify --verbose=2 "$DMG"
 ok "Built ${_c_dim}$DMG${_c_reset}"
 notarize_dmg "$DMG"
 
