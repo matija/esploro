@@ -52,9 +52,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .label("Filter with WHERE")
         .placeholder("WHERE …", p.text_tertiary)
         .color(p.text)
-        .h(26.0)
-        .px(8.0)
-        .radius(5.0)
+        .h(28.0)
+        .px(9.0)
+        .radius(8.0)
         .fill(p.control)
         .border(1.0, Color::TRANSPARENT)
         .focus_border(p.accent.alpha(0.4))
@@ -69,14 +69,14 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .focusable(true)
         .press_on_return()
         .cursor(rune::Cursor::Pointer)
-        .h(26.0)
+        .h(28.0)
         .px(10.0)
         .gap(5.0)
         .center_y()
-        .radius(5.0)
+        .radius(7.0)
         .fill(p.success.alpha(0.16))
-        .border(1.0, p.success.alpha(0.4))
         .hover_fill(p.success.alpha(0.24))
+        .press_scale(0.97)
         .on_press(move |s: &mut Esploro| s.apply_table_where(tab_id))
         .child(icon_el(Icon::Play, 11.0, p.success))
         .child(text("Run").font(theme::label()).color(p.success));
@@ -241,7 +241,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         ghost_button(ui, format!("table-copy-json-{tab_id}"), "Copy JSON")
                             .on_press(move |s: &mut Esploro, tx: &mut Tx| {
                                 if let Some(view) = table_for(s, tab_id)
-                                    && let Some(text) = row_json(view, row_index)
+                                    && let Some(text) = view.data.as_ref().and_then(|data| {
+                                        data.rows.get(row_index).and_then(|row| {
+                                            grid_ui::display_row_json(&data.columns, row)
+                                        })
+                                    })
                                 {
                                     tx.copy(text);
                                     s.toast("Row copied as JSON", false);
@@ -252,7 +256,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         ghost_button(ui, format!("table-copy-csv-{tab_id}"), "Copy CSV").on_press(
                             move |s: &mut Esploro, tx: &mut Tx| {
                                 if let Some(view) = table_for(s, tab_id)
-                                    && let Some(text) = row_csv(view, row_index)
+                                    && let Some(text) = view.data.as_ref().and_then(|data| {
+                                        data.rows
+                                            .get(row_index)
+                                            .and_then(|row| grid_ui::display_row_csv(row))
+                                    })
                                 {
                                     tx.copy(text);
                                     s.toast("Row copied as CSV", false);
@@ -263,7 +271,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                     .child(
                         ghost_button(ui, format!("table-delete-row-{tab_id}"), "Delete Row")
                             .on_press(move |s: &mut Esploro| {
-                                s.confirm = Some(Confirm {
+                                s.ask(Confirm {
                                     title: "Delete row?".into(),
                                     detail: "This deletes the selected row from the table.".into(),
                                     action: ConfirmAction::DeleteRow {
@@ -354,43 +362,4 @@ fn empty_state(ui: &Ui, icon: Icon, title: &str, detail: &str) -> El {
                 .font(theme::label())
                 .color(p.text_secondary),
         )
-}
-
-fn row_json(view: &TableView, row: usize) -> Option<String> {
-    use esploro_core::data::CellValue;
-    let data = view.data.as_ref()?;
-    let cells = data.rows.get(row)?;
-    let mut map = serde_json::Map::new();
-    for (column, cell) in data.columns.iter().zip(cells.iter()) {
-        let value = match cell {
-            CellValue::Null => serde_json::Value::Null,
-            CellValue::Bool(v) => serde_json::Value::Bool(*v),
-            CellValue::Int(v) => serde_json::Value::from(*v),
-            CellValue::Float(v) => serde_json::Number::from_f64(*v)
-                .map(serde_json::Value::Number)
-                .unwrap_or(serde_json::Value::Null),
-            CellValue::Json(v) => v.clone(),
-            CellValue::Text(v) | CellValue::Other(v) => serde_json::Value::String(v.clone()),
-            CellValue::Truncated(t) => serde_json::Value::String(t.value.clone()),
-        };
-        map.insert(column.name.clone(), value);
-    }
-    serde_json::to_string_pretty(&serde_json::Value::Object(map)).ok()
-}
-
-fn row_csv(view: &TableView, row: usize) -> Option<String> {
-    let data = view.data.as_ref()?;
-    let cells = data.rows.get(row)?;
-    let field = |cell: &esploro_core::data::CellValue| {
-        if cell.is_null() {
-            return String::new();
-        }
-        let value = cell.display();
-        if value.contains([',', '"', '\n', '\r']) {
-            format!("\"{}\"", value.replace('"', "\"\""))
-        } else {
-            value
-        }
-    };
-    Some(cells.iter().map(field).collect::<Vec<_>>().join(","))
 }

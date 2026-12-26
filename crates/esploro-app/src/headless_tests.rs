@@ -392,3 +392,72 @@ fn demo_query_reports_unsupported_sql() {
         .unwrap();
     assert!(query.results[0].result.error.is_some());
 }
+
+#[test]
+fn sidebar_search_filters_schema_and_connections() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        tx.instant();
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("tree-table-shop-orders").is_some());
+    let (x, y) = rt.find("sidebar-search").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    type_text(&mut rt, "recent");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("tree-view-shop-recent_orders").is_some());
+    assert!(rt.find("tree-table-shop-orders").is_none());
+    assert!(rt.find("tree-schema-public").is_none());
+    assert!(rt.find("conn-demo").is_none());
+    assert!(rt.find("sidebar-search-clear").is_some());
+    click(&mut rt, "sidebar-search-clear");
+    assert!(rt.find("tree-table-shop-orders").is_some());
+}
+
+#[test]
+fn sidebar_table_context_menu_opens_table() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.connect_demo();
+        tx.instant();
+    });
+    rt.frame(0.0);
+    rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("tree-table-shop-orders").unwrap();
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.resolve_popup(Some("open")).unwrap();
+    rt.frame(1.0 / 60.0);
+    assert!(
+        rt.state
+            .tabs
+            .iter()
+            .any(|t| t.table().is_some_and(|v| v.table == "orders"))
+    );
+}
+
+#[test]
+fn cell_context_menu_asks_before_deleting_row() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        crate::scene_table(s);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("table-scene-cell-0-1").unwrap();
+    rt.pointer_move(x, y);
+    rt.secondary_down(x, y);
+    rt.secondary_up(x, y);
+    rt.frame(1.0 / 60.0);
+    rt.resolve_popup(Some("delete-row")).unwrap();
+    rt.frame(1.0 / 60.0);
+    let confirm = rt.state.confirm.as_ref().expect("confirm dialog");
+    assert!(matches!(confirm.action, ConfirmAction::DeleteRow { .. }));
+}

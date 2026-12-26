@@ -372,6 +372,17 @@ pub struct Confirm {
     pub action: ConfirmAction,
 }
 
+impl Confirm {
+    pub fn action_label(&self) -> &'static str {
+        match self.action {
+            ConfirmAction::DeleteConnection(..) | ConfirmAction::DeleteSavedQuery(_) => "Delete",
+            ConfirmAction::DeleteRow { .. } => "Delete Row",
+            ConfirmAction::DropRole { .. } => "Drop Role",
+            ConfirmAction::ReplaceMcpToken => "Replace Token",
+        }
+    }
+}
+
 pub struct Esploro {
     pub dir: PathBuf,
     pub core: Arc<esploro_core::AppState>,
@@ -383,6 +394,7 @@ pub struct Esploro {
     pub activity: Arc<ActivityStore>,
     pub dark: bool,
     pub sidebar: bool,
+    pub sidebar_search: TextEdit,
     pub connections: Vec<ConnectionProfile>,
     pub form: Option<ConnectionForm>,
     pub session: Option<Session>,
@@ -457,6 +469,7 @@ impl Esploro {
             activity,
             dark: false,
             sidebar: true,
+            sidebar_search: TextEdit::default(),
             connections: Vec::new(),
             form: None,
             session: None,
@@ -487,6 +500,45 @@ impl Esploro {
 
     pub fn init() -> Self {
         Self::new()
+    }
+
+    pub fn ask(&mut self, confirm: Confirm) {
+        let answer = rune::MessageDialog::warning(confirm.title.clone())
+            .detail(confirm.detail.clone())
+            .button(rune::MessageButton::destructive(confirm.action_label()))
+            .button(rune::MessageButton::cancel("Cancel"))
+            .try_show();
+        if answer.is_supported() {
+            if answer.clicked() == Some(0) {
+                self.confirm = Some(confirm);
+                self.run_confirm();
+            }
+            return;
+        }
+        self.confirm = Some(confirm);
+    }
+
+    pub fn close_tab(&mut self, id: u64) {
+        let Some(pos) = self.tabs.iter().position(|t| t.id == id) else {
+            return;
+        };
+        self.tabs.remove(pos);
+        if self.tabs.is_empty() {
+            self.active = 0;
+            self.open_welcome();
+        } else if self.active >= self.tabs.len() {
+            self.active = self.tabs.len() - 1;
+        } else if pos < self.active {
+            self.active -= 1;
+        }
+    }
+
+    pub fn close_other_tabs(&mut self, id: u64) {
+        if !self.tabs.iter().any(|t| t.id == id) {
+            return;
+        }
+        self.tabs.retain(|t| t.id == id);
+        self.active = 0;
     }
 
     pub fn spawn<Fut, A>(&self, fut: Fut)
@@ -2437,6 +2489,11 @@ pub fn scene_query(s: &mut Esploro) {
 fn app_spec() -> AppSpec<Esploro> {
     AppSpec {
         min_size: Some((900.0, 600.0)),
+        families: if cfg!(target_os = "macos") {
+            ("system-ui", "ui-monospace")
+        } else {
+            ("Inter", "ui-monospace")
+        },
         scenes: &[
             ("form", scene_form),
             ("settings", scene_settings),
@@ -2510,9 +2567,14 @@ fn menus() -> Vec<rune::MenuItem<Esploro>> {
 }
 
 pub fn start() {
+    let app = rune::App::new(app_spec())
+        .titlebar(rune::Titlebar::new(ui::BAR_H))
+        .on_popup_menu(|s: &mut Esploro, request: PopupMenuRequest, _tx: &mut Tx| {
+            s.menu = Some(request);
+        });
     let app = menus()
         .into_iter()
-        .fold(rune::App::new(app_spec()), |app, item| app.menu_item(item));
+        .fold(app, |app, item| app.menu_item(item));
     let handle = app.handle();
     app.on_ready(move |_| {
         let h = handle.clone();

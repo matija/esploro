@@ -1,14 +1,18 @@
 use esploro_core::data::{CellValue, ResultColumn};
-use rune::{Color, Cursor, El, GrowthSpec, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{
+    Color, Cursor, El, GrowthSpec, PointerPress, PopupItem, PopupMenu, TextStyle, Tx, col, el, row,
+    text, text_input,
+};
+use rune_kit::ScrollBar;
 
-use crate::Esploro;
 use crate::icons::{Icon, icon_el};
 use crate::theme::{self, Palette};
 use crate::ui::Ui;
+use crate::{Confirm, ConfirmAction, Esploro};
 
-pub const ROW_H: f32 = 30.0;
-pub const HEAD_H: f32 = 34.0;
-pub const GUTTER_W: f32 = 46.0;
+pub const ROW_H: f32 = 26.0;
+pub const HEAD_H: f32 = 28.0;
+pub const GUTTER_W: f32 = 42.0;
 
 pub fn column_width(column: &ResultColumn) -> f32 {
     let name = column.name.to_lowercase();
@@ -106,33 +110,19 @@ fn badge(_p: Palette, label: &str, color: Color) -> El {
 }
 
 fn cell_content(p: Palette, column: &ResultColumn, cell: &CellValue) -> El {
+    let font = theme::mono_data(12.0);
     match cell {
-        CellValue::Null => text("NULL")
-            .font(theme::mono(12.0))
-            .color(p.text_tertiary)
-            .truncate(),
+        CellValue::Null => text("NULL").font(font).color(p.text_tertiary).truncate(),
         CellValue::Bool(v) => text(if *v { "true" } else { "false" })
-            .font(theme::mono(12.0))
+            .font(font)
             .color(if *v { p.success } else { p.text_secondary })
             .truncate(),
-        CellValue::Int(v) => text(v.to_string())
-            .font(theme::mono(12.0))
-            .color(p.number)
-            .truncate(),
-        CellValue::Float(v) => text(format_float(*v))
-            .font(theme::mono(12.0))
-            .color(p.number)
-            .truncate(),
-        CellValue::Json(v) => text(v.to_string())
-            .font(theme::mono(12.0))
-            .color(p.number)
-            .truncate(),
-        CellValue::Other(v) => text(v.clone())
-            .font(theme::mono(12.0))
-            .color(p.text)
-            .truncate(),
+        CellValue::Int(v) => text(v.to_string()).font(font).color(p.number).truncate(),
+        CellValue::Float(v) => text(format_float(*v)).font(font).color(p.number).truncate(),
+        CellValue::Json(v) => text(v.to_string()).font(font).color(p.number).truncate(),
+        CellValue::Other(v) => text(v.clone()).font(font).color(p.text).truncate(),
         CellValue::Truncated(t) => text(format!("{}  ·  {} bytes", t.value, t.original_bytes))
-            .font(theme::mono(12.0))
+            .font(font)
             .color(p.text_secondary)
             .truncate(),
         CellValue::Text(v) => {
@@ -140,13 +130,44 @@ fn cell_content(p: Palette, column: &ResultColumn, cell: &CellValue) -> El {
                 let color = enum_color(p, v);
                 badge(p, v, color)
             } else {
-                text(v.clone())
-                    .font(theme::mono(12.0))
-                    .color(p.text)
-                    .truncate()
+                text(v.clone()).font(font).color(p.text).truncate()
             }
         }
     }
+}
+
+pub fn display_row_json(columns: &[ResultColumn], cells: &[CellValue]) -> Option<String> {
+    let mut map = serde_json::Map::new();
+    for (column, cell) in columns.iter().zip(cells.iter()) {
+        let value = match cell {
+            CellValue::Null => serde_json::Value::Null,
+            CellValue::Bool(v) => serde_json::Value::Bool(*v),
+            CellValue::Int(v) => serde_json::Value::from(*v),
+            CellValue::Float(v) => serde_json::Number::from_f64(*v)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            CellValue::Json(v) => v.clone(),
+            CellValue::Text(v) | CellValue::Other(v) => serde_json::Value::String(v.clone()),
+            CellValue::Truncated(t) => serde_json::Value::String(t.value.clone()),
+        };
+        map.insert(column.name.clone(), value);
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(map)).ok()
+}
+
+pub fn display_row_csv(cells: &[CellValue]) -> Option<String> {
+    let field = |cell: &CellValue| {
+        if cell.is_null() {
+            return String::new();
+        }
+        let value = cell.display();
+        if value.contains([',', '"', '\n', '\r']) {
+            format!("\"{}\"", value.replace('"', "\"\""))
+        } else {
+            value
+        }
+    };
+    Some(cells.iter().map(field).collect::<Vec<_>>().join(","))
 }
 
 fn format_float(v: f64) -> String {
@@ -229,7 +250,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
         .w(total)
         .h(HEAD_H)
         .fill(p.bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
+        .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator)
         .sticky_top(0.0)
         .child(
             row()
@@ -237,7 +258,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
                 .h(HEAD_H)
                 .sticky_left(0.0)
                 .fill(p.bg)
-                .border_sides([0.0, 1.0, 0.0, 0.0], p.separator),
+                .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator),
         );
 
     for (index, column) in columns.iter().enumerate() {
@@ -249,7 +270,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
             .px(10.0)
             .gap(6.0)
             .center_y()
-            .border_sides([0.0, 1.0, 0.0, 0.0], p.separator)
+            .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator)
             .clip_soft(0.0);
         if column.is_primary_key {
             head = head.child(icon_el(Icon::Key, 11.0, p.warning));
@@ -282,6 +303,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
     let widths_owned = widths.clone();
     let key_prefix = prefix.clone();
     let row_prefix = prefix.clone();
+    let hair = ui.hair;
     let rows_el = col()
         .key(format!("{prefix}-rows"))
         .w(total)
@@ -300,6 +322,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
                     &columns_owned,
                     &widths_owned,
                     total,
+                    hair,
                 )
             },
         );
@@ -317,6 +340,22 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
         .min_h(0.0)
         .scroll_xy()
         .child(content)
+        .scroll_bars_xy(&ui.kit)
+}
+
+fn cell_menu(target: crate::GridTarget) -> PopupMenu {
+    let mut menu = PopupMenu::new()
+        .item(PopupItem::new("copy", "Copy Value").symbol("doc.on.doc"))
+        .item(PopupItem::new("copy-json", "Copy Row as JSON"))
+        .item(PopupItem::new("copy-csv", "Copy Row as CSV"));
+    if matches!(target, crate::GridTarget::Table(_)) {
+        menu = menu.separator().item(
+            PopupItem::new("delete-row", "Delete Row")
+                .destructive(true)
+                .symbol("trash"),
+        );
+    }
+    menu
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -329,6 +368,7 @@ fn row_view(
     columns: &[ResultColumn],
     widths: &[f32],
     total: f32,
+    hair: f32,
 ) -> El {
     let p = &p;
     let rows = target_rows(s, target);
@@ -362,10 +402,10 @@ fn row_view(
             } else {
                 p.bg
             })
-            .border_sides([0.0, 1.0, 0.0, 0.0], p.separator)
+            .border_sides([0.0, hair, 0.0, 0.0], p.separator)
             .child(
                 text((row_index + 1).to_string())
-                    .font(theme::mono(11.0))
+                    .font(theme::mono_data(11.0))
                     .color(if row_selected {
                         p.accent
                     } else {
@@ -386,7 +426,7 @@ fn row_view(
             .px(10.0)
             .center_y()
             .clip_soft(0.0)
-            .border_sides([0.0, 1.0, 0.0, 0.0], p.border_subtle)
+            .border_sides([0.0, hair, 0.0, 0.0], p.border_subtle)
             .fill(if is_selected {
                 p.accent.alpha(0.16)
             } else {
@@ -434,20 +474,64 @@ fn row_view(
             if let Some(cell) = cell {
                 cell_el = cell_el.child(cell_content(*p, column, cell));
             }
-            let col_name = column.name.clone();
-            cell_el =
-                cell_el
-                    .cursor(Cursor::Pointer)
-                    .on_press(move |s: &mut Esploro, tx: &mut Tx| {
-                        if tx.press_clicks() == 2 && matches!(target, crate::GridTarget::Table(_)) {
-                            s.grid_select(target, row_index, col_index);
-                            s.grid_begin_edit(target, row_index, col_index);
-                        } else {
-                            s.grid_select(target, row_index, col_index);
+            cell_el = cell_el
+                .cursor(Cursor::Pointer)
+                .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                    if tx.press_clicks() == 2 && matches!(target, crate::GridTarget::Table(_)) {
+                        s.grid_select(target, row_index, col_index);
+                        s.grid_begin_edit(target, row_index, col_index);
+                    } else {
+                        s.grid_select(target, row_index, col_index);
+                    }
+                    tx.instant();
+                })
+                .on_secondary_press(move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
+                    tx.popup_menu(cell_menu(target), at, move |s: &mut Esploro, picked, tx| {
+                        match picked {
+                            Some("copy") => {
+                                if let Some(value) = s.grid_cell_value(target, row_index, col_index)
+                                {
+                                    tx.copy(value);
+                                }
+                            }
+                            Some("copy-json") => {
+                                let columns = target_columns(s, target);
+                                let row = target_rows(s, target).get(row_index);
+                                if let Some(text) =
+                                    row.and_then(|cells| display_row_json(columns, cells))
+                                {
+                                    tx.copy(text);
+                                    s.toast("Row copied as JSON", false);
+                                }
+                            }
+                            Some("copy-csv") => {
+                                if let Some(text) = target_rows(s, target)
+                                    .get(row_index)
+                                    .and_then(|cells| display_row_csv(cells))
+                                {
+                                    tx.copy(text);
+                                    s.toast("Row copied as CSV", false);
+                                }
+                            }
+                            Some("delete-row") => {
+                                if let crate::GridTarget::Table(tab_id) = target {
+                                    s.ask(Confirm {
+                                        title: "Delete row?".into(),
+                                        detail: "This deletes the selected row from the table."
+                                            .into(),
+                                        action: ConfirmAction::DeleteRow {
+                                            tab_id,
+                                            schema: String::new(),
+                                            table: String::new(),
+                                            row: row_index,
+                                        },
+                                    });
+                                }
+                            }
+                            _ => {}
                         }
-                        tx.instant();
                     });
-            let _ = col_name;
+                });
         }
         line = line.child(cell_el);
     }

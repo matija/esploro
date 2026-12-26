@@ -66,8 +66,15 @@ Tauri app.
   license, MCP, saved queries, demo database, and overlays.
 - `theme.rs` maps the Tairiki light/dark tokens from `src/styles/tokens.css` onto a Rune
   palette and `rune-kit` `Kit` (including a SQL syntax theme). `icons.rs` draws the vector
-  icons. The shell uses a 38px top bar, 260px sidebar, tab strip, 22px status bar, and
-  sidebar/content two-layer surfaces.
+  icons. The shell uses a 44px top bar under a transparent macOS title bar (traffic lights
+  centered in the sidebar header), 260px sidebar, tab strip, 22px status bar, and
+  sidebar/content two-layer surfaces. macOS uses the system sans and mono families
+  (`system-ui`, `ui-monospace`), half-point hairlines on Retina, and system appearance when the
+  theme is set to System.
+- Native macOS patterns: right-click context menus for connections, tables, views, tabs, and
+  grid cells; native warning dialogs for destructive confirmations (in-window fallback when the
+  host has no native dialog); native scroll bars; and a live sidebar search field that filters
+  connections, schema objects, and saved queries.
 - Tabs own their document/result state. Table views own a `GridEditState` keyed per tab;
   query results own a `TableState` per result set.
 - Backend work runs on one shared Tokio runtime started with the app. Results apply on the
@@ -99,7 +106,8 @@ Tauri app.
   command palette, theme toggle.
 - Headless tests for connection form, validation, typing, settings navigation and theme,
   table cell editing, query warning, delete confirmation, command palette, toast, demo
-  connection/schema/table, demo edits and queries, demo roles, and unsupported demo SQL.
+  connection/schema/table, demo edits and queries, demo roles, unsupported demo SQL, sidebar
+  search filtering, and sidebar/grid context menus.
 
 ## Known gaps before replacing Tauri
 

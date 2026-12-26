@@ -1,7 +1,9 @@
 use rune::tok;
 use rune::{Color, TextStyle};
-use rune_kit::Kit;
 use rune_kit::syntax::{Syntax, SyntaxTheme};
+use rune_kit::{Kit, MenuMetrics};
+
+pub const PACE: f32 = 2.5;
 
 fn c(hex: &str) -> Color {
     rune::hex(hex).unwrap_or(Color::WHITE)
@@ -125,12 +127,27 @@ pub fn display() -> TextStyle {
     TextStyle::new(20.0, 600.0)
 }
 
+pub fn bar_title() -> TextStyle {
+    TextStyle::new(15.0, 600.0)
+}
+
+pub fn row_title() -> TextStyle {
+    TextStyle::new(13.0, 600.0)
+}
+
 pub fn mono(size: f32) -> TextStyle {
     TextStyle::new(size, 400.0).mono()
 }
 
 pub fn mono_medium(size: f32) -> TextStyle {
     TextStyle::new(size, 500.0).mono()
+}
+
+pub fn mono_data(size: f32) -> TextStyle {
+    TextStyle {
+        features: "'tnum' 1",
+        ..mono(size)
+    }
 }
 
 pub fn kit(dark: bool) -> Kit {
@@ -182,6 +199,13 @@ pub fn kit(dark: bool) -> Kit {
     k.ty.mono = TextStyle::new(12.0, 400.0).mono();
     k.ty.text_small = TextStyle::new(12.0, 400.0);
     k.ty.text_small_medium = TextStyle::new(12.0, 500.0);
+    k.metrics.menu = Some(MenuMetrics {
+        padding: 4.0,
+        separator_above: 4.0,
+        separator_below: 4.0,
+        fill: Some(p.bg),
+        ..MenuMetrics::kit(&k)
+    });
     k
 }
 

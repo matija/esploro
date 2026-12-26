@@ -342,6 +342,7 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         .radius(12.0)
         .fill(p.bg)
         .border(1.0, p.separator)
+        .shadow(12.0, 36.0, Color::BLACK.alpha(0.18))
         .child(
             row()
                 .w_full()

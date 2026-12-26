@@ -4,7 +4,7 @@ use crate::theme;
 use crate::ui::{Ui, ghost_button, primary_button};
 use crate::{Esploro, GridTarget, QueryView};
 use rune::{Color, Cx, El, Tx, col, el, row, text, text_input};
-use rune_kit::CodeEditor;
+use rune_kit::{CodeEditor, ScrollBar};
 
 fn query_for(s: &Esploro, tab_id: u64) -> Option<&QueryView> {
     s.tabs
@@ -31,9 +31,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .label("Saved query name")
         .placeholder("Query name", p.text_tertiary)
         .color(p.text)
-        .h(26.0)
-        .px(8.0)
-        .radius(5.0)
+        .h(28.0)
+        .px(9.0)
+        .radius(8.0)
         .fill(p.control)
         .border(1.0, Color::TRANSPARENT)
         .focus_border(p.accent.alpha(0.4))
@@ -90,7 +90,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .key(format!("query-editor-{tab_id}"))
         .label("SQL editor")
         .language("sql")
-        .syntax_theme(theme::syntax(s.dark))
+        .syntax_theme(theme::syntax(ui.dark))
         .line_numbers(true)
         .highlight_active_line(true)
         .wrap(s.prefs.editor.word_wrap)
@@ -179,7 +179,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .min_h(0.0)
         .gap(12.0)
         .padding(12.0)
-        .scroll(rune::ScrollSpec::default());
+        .scroll(rune::ScrollSpec::default())
+        .scroll_bar(&ui.kit);
 
     for (index, result_view) in query.results.iter().enumerate() {
         let result = &result_view.result;

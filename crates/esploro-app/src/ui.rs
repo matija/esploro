@@ -2,11 +2,17 @@ use crate::icons::{Icon, icon_el};
 use crate::theme::{self, Palette};
 use crate::{Confirm, ConfirmAction, Esploro, GridTarget, SettingsSection, TabKind};
 use rune::tok;
-use rune::{Color, Cursor, Cx, El, Key, KeyEvent, Tx, col, el, row, text, text_input};
-use rune_kit::Kit;
+use rune::{
+    Align, Color, Cursor, Cx, El, Key, KeyEvent, PointerPress, PopupItem, PopupMenu, Tx, col, el,
+    row, text, text_input,
+};
+use rune_kit::{Kit, Menu, ScrollBar};
+
+pub const BAR_H: f32 = 44.0;
 
 pub struct Ui {
     pub dark: bool,
+    pub hair: f32,
     pub t: tok::Theme,
     pub p: Palette,
     pub accent: Color,
@@ -14,16 +20,25 @@ pub struct Ui {
 }
 
 impl Ui {
-    pub fn new(dark: bool) -> Self {
+    pub fn new(dark: bool, hair: f32) -> Self {
         let p = theme::palette(dark);
         Self {
             dark,
+            hair,
             t: theme::tok_theme(dark),
             p,
             accent: p.accent,
             kit: theme::kit(dark),
         }
     }
+}
+
+pub fn on_fill(p: Palette) -> Color {
+    p.accent.alpha(0.13)
+}
+
+pub fn selected_fill(p: Palette) -> Color {
+    p.accent.alpha(if p.dark { 0.28 } else { 0.18 })
 }
 
 pub fn poll(_s: &mut Esploro, _now: f64, _tx: &mut Tx) -> bool {
@@ -105,14 +120,14 @@ pub fn button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .h(26.0)
+        .h(28.0)
         .px(10.0)
         .center()
-        .radius(6.0)
+        .radius(7.0)
         .fill(p.control)
-        .border(1.0, p.separator)
         .hover_fill(p.hover)
         .press_fill(p.selected)
+        .press_scale(0.97)
         .child(text(label).font(theme::label()).color(p.text))
 }
 
@@ -127,13 +142,14 @@ pub fn primary_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>)
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .h(26.0)
+        .h(28.0)
         .px(12.0)
         .center()
-        .radius(6.0)
+        .radius(7.0)
         .fill(p.accent)
         .hover_fill(p.accent_hover)
         .press_fill(p.accent_hover)
+        .press_scale(0.96)
         .child(text(label).font(theme::label()).color(p.inverse))
 }
 
@@ -148,12 +164,13 @@ pub fn ghost_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .h(24.0)
-        .px(8.0)
+        .h(28.0)
+        .px(9.0)
         .center()
-        .radius(6.0)
+        .radius(7.0)
         .hover_fill(p.hover)
         .press_fill(p.selected)
+        .press_scale(0.97)
         .child(text(label).font(theme::label()).color(p.text_secondary))
 }
 
@@ -166,16 +183,24 @@ pub fn icon_button(ui: &Ui, key: impl Into<String>, label: &str, icon: Icon) -> 
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .size(26.0, 26.0)
+        .size(28.0, 28.0)
         .center()
-        .radius(6.0)
+        .radius(7.0)
         .hover_fill(p.hover)
         .press_fill(p.selected)
-        .child(icon_el(icon, 14.0, p.text_secondary))
+        .press_scale(0.94)
+        .child(icon_el(icon, 15.0, p.text_secondary))
 }
 
 pub fn view(s: &Esploro, cx: &mut Cx<Esploro>) -> El {
-    let ui = Ui::new(s.dark);
+    cx.keyboard_focus_only();
+    let hair = if cx.env().scale >= 1.5 { 0.5 } else { 1.0 };
+    let dark = if s.prefs.ui.theme == "system" {
+        cx.system_dark()
+    } else {
+        s.dark
+    };
+    let ui = Ui::new(dark, hair);
     let p = ui.p;
     let lights = cx.titlebar_inset();
 
@@ -204,73 +229,120 @@ pub fn view(s: &Esploro, cx: &mut Cx<Esploro>) -> El {
         .h_full()
         .fill(p.bg)
         .child(topbar(s, &ui, lights))
-        .child(body);
-    root = root.child(overlays(s, &ui));
-    root
+        .child(body)
+        .child(overlays(s, &ui));
+    if let Some(request) = &s.menu {
+        let mut layer = Vec::new();
+        Menu::from_popup_menu(
+            "menu",
+            request,
+            |s: &mut Esploro, picked: Option<&str>, tx: &mut Tx| {
+                s.menu = None;
+                tx.resolve_popup_menu(picked);
+            },
+        )
+        .build(&ui.kit, &mut layer);
+        root = root.children(layer);
+    }
+    root.time_scale(theme::PACE)
 }
 
 fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
     let p = ui.p;
-    let sidebar_w = if s.sidebar { 260.0 } else { 0.0 };
-    let mut left = row()
+    let mut bar = row()
+        .key("topbar")
+        .w_full()
+        .h(BAR_H)
+        .fill(p.sidebar)
+        .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator);
+    if s.sidebar {
+        bar = bar.child(sidebar_titlebar(s, ui, lights));
+    }
+    bar.child(toolbar(s, ui, lights))
+}
+
+fn sidebar_titlebar(_s: &Esploro, ui: &Ui, lights: f32) -> El {
+    let p = ui.p;
+    let mut header = row()
         .key("topbar-left")
-        .w(sidebar_w)
+        .w(260.0)
         .h_full()
         .window_drag()
         .items_center()
-        .px(if lights > 0.0 { lights + 8.0 } else { 10.0 });
-    if lights <= 0.0 {
-        left = left.child(
-            icon_button(ui, "top-sidebar", "Toggle sidebar", Icon::Layers)
-                .on_press(|s: &mut Esploro| s.sidebar = !s.sidebar),
+        .pl(if lights > 0.0 { lights + 8.0 } else { 14.0 })
+        .pr(8.0)
+        .gap(2.0);
+    if lights > 0.0 {
+        header = header.child(el().grow(1.0));
+    } else {
+        header = header.child(
+            text("Esploro")
+                .font(theme::bar_title())
+                .color(p.text_secondary)
+                .grow(1.0),
         );
     }
+    header
+        .child(
+            icon_button(ui, "top-sidebar", "Hide sidebar", Icon::Layers)
+                .on_press(|s: &mut Esploro| s.sidebar = false),
+        )
+        .child(
+            icon_button(ui, "sidebar-new-connection", "New connection", Icon::Plus)
+                .on_press(|s: &mut Esploro| s.open_connection_form(None)),
+        )
+}
 
+fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
+    let p = ui.p;
+    let dark_now = ui.dark;
     let search = row()
         .key("top-search")
         .role("button")
         .label("Open command palette")
+        .help("Search or run a command")
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .w(200.0)
-        .h(26.0)
-        .px(8.0)
+        .w(240.0)
+        .h(28.0)
+        .px(9.0)
         .gap(6.0)
         .center_y()
-        .radius(6.0)
+        .radius(8.0)
         .fill(p.control)
-        .border(1.0, p.separator)
         .hover_fill(p.hover)
+        .press_fill(p.selected)
+        .press_scale(0.99)
         .on_press(|s: &mut Esploro, _tx: &mut Tx| {
             s.palette = Some(rune::TextEdit::default());
         })
-        .child(icon_el(Icon::Search, 12.0, p.text_tertiary))
+        .child(icon_el(Icon::Search, 13.0, p.text_tertiary))
         .child(
-            text("Search…")
+            text("Search or run a command…")
                 .font(theme::body())
                 .color(p.text_tertiary)
-                .grow(1.0),
+                .grow(1.0)
+                .truncate(),
         )
         .child(
             text("⌘K")
                 .font(theme::mono(11.0))
-                .color(p.text_tertiary.alpha(0.7)),
+                .color(p.text_tertiary.alpha(0.75)),
         );
 
     let session_pill = if let Some(session) = &s.session {
         row()
             .key("top-session")
             .h(24.0)
-            .px(8.0)
+            .px(9.0)
             .gap(6.0)
             .center_y()
             .radius(12.0)
-            .border(1.0, p.separator)
             .fill(p.control)
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
             .child(
-                text(format!("{}  Connected", session.label))
+                text(session.label.clone())
                     .font(theme::label())
                     .color(p.text_secondary),
             )
@@ -278,11 +350,10 @@ fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
         row()
             .key("top-session")
             .h(24.0)
-            .px(8.0)
+            .px(9.0)
             .gap(6.0)
             .center_y()
             .radius(12.0)
-            .border(1.0, p.separator)
             .fill(p.control)
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.text_tertiary))
             .child(
@@ -292,17 +363,30 @@ fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
             )
     };
 
-    let right = row()
+    let mut row_el = row()
         .key("topbar-right")
+        .role("toolbar")
+        .label("Main")
         .grow(1.0)
+        .min_w(0.0)
         .h_full()
         .px(10.0)
         .gap(4.0)
         .center_y()
         .justify_end()
-        .window_drag()
+        .window_drag();
+    if lights > 0.0 && !s.sidebar {
+        row_el = row_el.pl(lights + 8.0);
+    }
+    if !s.sidebar {
+        row_el = row_el.child(
+            icon_button(ui, "top-sidebar", "Show sidebar", Icon::Layers)
+                .on_press(|s: &mut Esploro| s.sidebar = true),
+        );
+    }
+    row_el
         .child(search)
-        .child(el().size(1.0, 16.0).fill(p.separator))
+        .child(el().size(ui.hair, 18.0).fill(p.separator))
         .child(
             icon_button(ui, "top-new-query", "New query", Icon::Terminal)
                 .on_press(|s: &mut Esploro| s.open_query_tab("Query", None, None)),
@@ -311,21 +395,21 @@ fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
             icon_button(
                 ui,
                 "top-settings",
-                if s.dark {
+                if dark_now {
                     "Switch to light theme"
                 } else {
                     "Switch to dark theme"
                 },
                 Icon::Settings,
             )
-            .on_press(|s: &mut Esploro| {
-                let next = if s.dark {
+            .on_press(move |s: &mut Esploro| {
+                let next = if dark_now {
                     "tairiki-light"
                 } else {
                     "tairiki-dark"
                 };
                 s.update_settings(|p| p.ui.theme = next.to_string());
-                s.dark = !s.dark;
+                s.dark = !dark_now;
             }),
         )
         .child(
@@ -336,17 +420,60 @@ fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
                 },
             ),
         )
-        .child(session_pill);
+        .child(session_pill)
+}
 
-    row()
-        .key("topbar")
-        .w_full()
-        .h(38.0)
-        .fill(p.sidebar)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-        .window_drag()
-        .child(left)
-        .child(right)
+fn matches(needle: &str, text: &str) -> bool {
+    needle.is_empty() || text.to_lowercase().contains(needle)
+}
+
+fn sidebar_search(s: &Esploro, ui: &Ui) -> El {
+    let p = ui.p;
+    let query = &s.sidebar_search;
+    let mut field = row()
+        .key("sidebar-search-field")
+        .mx(10.0)
+        .mt(6.0)
+        .mb(6.0)
+        .h(30.0)
+        .px(8.0)
+        .gap(6.0)
+        .items_center()
+        .radius(8.0)
+        .fill(p.control)
+        .child(icon_el(Icon::Search, 13.0, p.text_secondary))
+        .child(
+            text_input(query, theme::body())
+                .key("sidebar-search")
+                .label("Filter connections and objects")
+                .placeholder("Search", p.text_tertiary)
+                .single_line()
+                .color(p.text)
+                .caret(p.accent, p.accent.alpha(0.25))
+                .align_y(Align::Center)
+                .no_focus_ring()
+                .grow(1.0)
+                .min_w(0.0)
+                .h_full()
+                .on_edit(|s: &mut Esploro| &mut s.sidebar_search),
+        );
+    if !query.text.is_empty() {
+        field = field.child(
+            el().key("sidebar-search-clear")
+                .role("button")
+                .label("Clear search")
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .size(18.0, 18.0)
+                .center()
+                .radius(9.0)
+                .hover_fill(p.hover)
+                .on_press(|s: &mut Esploro| s.sidebar_search.replace_text(""))
+                .child(icon_el(Icon::X, 10.0, p.text_secondary)),
+        );
+    }
+    field
 }
 
 fn sidebar(s: &Esploro, ui: &Ui) -> El {
@@ -354,12 +481,14 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
     if !s.sidebar {
         return el().key("sidebar-hidden").w(0.0).h_full();
     }
+    let needle = s.sidebar_search.text.trim().to_lowercase();
+    let mut any_match = false;
     let mut panel = col()
         .key("sidebar")
         .w(260.0)
         .h_full()
         .fill(p.sidebar)
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.separator);
+        .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator);
 
     let mut scroll = col()
         .key("sidebar-scroll")
@@ -367,403 +496,535 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
+        .px(6.0)
         .py(4.0);
 
-    // Connections section
-    scroll = scroll.child(
-        row()
-            .key("section-connections")
-            .w_full()
-            .h(28.0)
-            .px(10.0)
-            .gap(4.0)
-            .center_y()
-            .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
-            .child(
-                text("Connections")
-                    .font(theme::label())
-                    .color(p.text_secondary)
-                    .grow(1.0),
-            )
-            .child(
-                icon_button(ui, "new-connection", "New Connection", Icon::Plus)
-                    .on_press(|s: &mut Esploro| s.open_connection_form(None)),
-            ),
-    );
-
     let demo_profile = crate::demo::DemoDb::profile();
+    let demo_visible = needle.is_empty()
+        || matches(&needle, "atelier demo")
+        || matches(&needle, "demo")
+        || matches(&needle, demo_profile.host.as_deref().unwrap_or(""));
     let demo_active = s
         .session
         .as_ref()
         .is_some_and(|session| session.connection_id == "demo");
-    let demo_meta = "Demo · mock data";
-    scroll = scroll.child(connection_row(
-        ui,
-        &demo_profile,
-        demo_meta,
-        demo_active,
-        true,
-    ));
-
-    if s.connections.is_empty() {
-        scroll = scroll.child(
-            text("No saved connections yet.")
-                .font(theme::label())
-                .color(p.text_tertiary)
-                .px(14.0)
-                .py(6.0),
-        );
-    }
-    for profile in &s.connections {
-        let connected = s
-            .session
-            .as_ref()
-            .is_some_and(|session| session.connection_id == profile.id);
-        let host = profile.socket_path.clone().unwrap_or_else(|| {
-            format!(
-                "{}:{}",
-                profile.host.clone().unwrap_or_default(),
-                profile.port
-            )
-        });
-        let meta = format!(
-            "{} · {host}",
-            match profile.driver {
-                esploro_core::DbDriver::Postgres => "PostgreSQL",
-                esploro_core::DbDriver::Mysql => "MySQL",
-            }
-        );
-        scroll = scroll.child(connection_row(ui, profile, &meta, connected, false));
-    }
-
-    // Schema tree
-    if let Some(session) = &s.session {
-        scroll = scroll.child(el().w_full().h(1.0).my(6.0).fill(p.separator));
+    let shown_profiles: Vec<&esploro_core::ConnectionProfile> = s
+        .connections
+        .iter()
+        .filter(|profile| {
+            matches(&needle, &profile.display_name)
+                || matches(&needle, profile.host.as_deref().unwrap_or(""))
+                || matches(&needle, profile.socket_path.as_deref().unwrap_or(""))
+                || matches(&needle, &profile.database)
+                || matches(
+                    &needle,
+                    match profile.driver {
+                        esploro_core::DbDriver::Postgres => "postgresql",
+                        esploro_core::DbDriver::Mysql => "mysql",
+                    },
+                )
+        })
+        .collect();
+    if needle.is_empty() || demo_visible || !shown_profiles.is_empty() {
         scroll = scroll.child(
             row()
-                .key("section-schema")
+                .key("section-connections")
                 .w_full()
                 .h(28.0)
-                .px(10.0)
+                .px(6.0)
                 .gap(4.0)
                 .center_y()
                 .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
                 .child(
-                    text(session.database.clone())
+                    text("Connections")
                         .font(theme::label())
                         .color(p.text_secondary)
-                        .grow(1.0)
-                        .truncate(),
+                        .grow(1.0),
                 )
                 .child(
-                    icon_button(ui, "tree-refresh", "Refresh schema", Icon::Refresh).on_press(
-                        move |s: &mut Esploro| {
-                            if s.session.as_ref().is_some_and(|sess| sess.demo) {
-                                let schemas = s.tree.schemas.clone();
-                                s.tree.objects.clear();
-                                s.tree.columns.clear();
-                                s.tree.expanded.clear();
-                                for schema in schemas {
-                                    s.toggle_schema(schema);
-                                }
-                            } else {
-                                let list = s.tree.schemas.clone();
-                                s.tree.objects.clear();
-                                s.tree.columns.clear();
-                                for schema in list {
-                                    s.tree.expanded.remove(&format!("s:{schema}"));
-                                }
-                                let list = s.tree.schemas.clone();
-                                for schema in list {
-                                    s.toggle_schema(schema);
-                                }
-                            }
-                        },
-                    ),
-                )
-                .child(
-                    icon_button(ui, "tree-roles", "Roles", Icon::User)
-                        .on_press(|s: &mut Esploro| s.open_roles()),
+                    icon_button(ui, "new-connection", "New Connection", Icon::Plus)
+                        .on_press(|s: &mut Esploro| s.open_connection_form(None)),
                 ),
         );
-        if let Some(err) = &s.tree.error {
+        let demo_meta = "Demo · mock data";
+        if demo_visible {
+            any_match = true;
+            scroll = scroll.child(connection_row(
+                ui,
+                &demo_profile,
+                demo_meta,
+                demo_active,
+                true,
+            ));
+        }
+        if s.connections.is_empty() && needle.is_empty() {
             scroll = scroll.child(
-                text(err.clone())
+                text("No saved connections yet.")
                     .font(theme::label())
-                    .color(p.danger)
-                    .px(12.0)
-                    .py(2.0)
-                    .wrap(),
+                    .color(p.text_tertiary)
+                    .px(10.0)
+                    .py(6.0),
             );
         }
-        for schema in &s.tree.schemas {
-            let schema_key = schema.clone();
-            let expanded = s.tree.expanded.contains(&format!("s:{schema}"));
-            let loading = s.tree.loading.contains(&format!("s:{schema}"));
-            let mut schema_row = row()
-                .key(format!("tree-schema-{schema}"))
-                .role("button")
-                .label(format!("Schema {schema}"))
-                .focusable(true)
-                .press_on_return()
-                .cursor(Cursor::Pointer)
-                .w_full()
-                .h(24.0)
-                .px(8.0)
-                .gap(5.0)
-                .center_y()
-                .radius(5.0)
-                .hover_fill(p.hover)
-                .on_press(move |s: &mut Esploro| s.toggle_schema(schema_key.clone()))
-                .child(icon_el(
-                    if expanded {
-                        Icon::ChevronDown
-                    } else {
-                        Icon::ChevronRight
-                    },
-                    10.0,
-                    p.text_tertiary,
-                ))
-                .child(icon_el(Icon::Layers, 12.0, p.keyword))
-                .child(
-                    text(schema.clone())
-                        .font(theme::body())
-                        .color(p.text)
-                        .grow(1.0)
-                        .truncate(),
+        for profile in shown_profiles {
+            any_match = true;
+            let connected = s
+                .session
+                .as_ref()
+                .is_some_and(|session| session.connection_id == profile.id);
+            let host = profile.socket_path.clone().unwrap_or_else(|| {
+                format!(
+                    "{}:{}",
+                    profile.host.clone().unwrap_or_default(),
+                    profile.port
+                )
+            });
+            let meta = format!(
+                "{} · {host}",
+                match profile.driver {
+                    esploro_core::DbDriver::Postgres => "PostgreSQL",
+                    esploro_core::DbDriver::Mysql => "MySQL",
+                }
+            );
+            scroll = scroll.child(connection_row(ui, profile, &meta, connected, false));
+        }
+    }
+
+    if let Some(session) = &s.session {
+        let tree_visible = needle.is_empty()
+            || matches(&needle, &session.database)
+            || s.tree.schemas.iter().any(|schema| {
+                matches(&needle, schema)
+                    || s.tree.objects.get(schema).is_some_and(|objects| {
+                        objects.tables.iter().any(|t| matches(&needle, &t.name))
+                            || objects.views.iter().any(|v| matches(&needle, v))
+                            || objects.sequences.iter().any(|q| matches(&needle, q))
+                            || objects.functions.iter().any(|f| matches(&needle, &f.name))
+                    })
+            });
+        if tree_visible {
+            scroll = scroll.child(el().w_full().h(ui.hair).my(6.0).fill(p.separator));
+            scroll = scroll.child(
+                row()
+                    .key("section-schema")
+                    .w_full()
+                    .h(28.0)
+                    .px(6.0)
+                    .gap(4.0)
+                    .center_y()
+                    .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
+                    .child(
+                        text(session.database.clone())
+                            .font(theme::label())
+                            .color(p.text_secondary)
+                            .grow(1.0)
+                            .truncate(),
+                    )
+                    .child(
+                        icon_button(ui, "tree-refresh", "Refresh schema", Icon::Refresh).on_press(
+                            move |s: &mut Esploro| {
+                                if s.session.as_ref().is_some_and(|sess| sess.demo) {
+                                    let schemas = s.tree.schemas.clone();
+                                    s.tree.objects.clear();
+                                    s.tree.columns.clear();
+                                    s.tree.expanded.clear();
+                                    for schema in schemas {
+                                        s.toggle_schema(schema);
+                                    }
+                                } else {
+                                    let list = s.tree.schemas.clone();
+                                    s.tree.objects.clear();
+                                    s.tree.columns.clear();
+                                    for schema in list {
+                                        s.tree.expanded.remove(&format!("s:{schema}"));
+                                    }
+                                    let list = s.tree.schemas.clone();
+                                    for schema in list {
+                                        s.toggle_schema(schema);
+                                    }
+                                }
+                            },
+                        ),
+                    )
+                    .child(
+                        icon_button(ui, "tree-roles", "Roles", Icon::User)
+                            .on_press(|s: &mut Esploro| s.open_roles()),
+                    ),
+            );
+            if let Some(err) = &s.tree.error {
+                scroll = scroll.child(
+                    text(err.clone())
+                        .font(theme::label())
+                        .color(p.danger)
+                        .px(12.0)
+                        .py(2.0)
+                        .wrap(),
                 );
-            if loading {
-                schema_row =
-                    schema_row.child(text("…").font(theme::label()).color(p.text_tertiary));
             }
-            scroll = scroll.child(schema_row);
-            if expanded {
-                if let Some(objects) = s.tree.objects.get(schema.as_str()).cloned() {
-                    if !objects.tables.is_empty() {
-                        scroll = scroll.child(group_row(ui, "Tables", objects.tables.len()));
-                    }
-                    for table in objects.tables {
-                        let schema2 = schema.clone();
-                        let table_name = table.name.clone();
-                        let col_key = format!("t:{}.{}", schema, table_name);
-                        let cols_open = s.tree.expanded.contains(&col_key);
-                        let cols_loading = s.tree.loading.contains(&col_key);
-                        let row_fill = if s
-                            .tabs
-                            .get(s.active)
-                            .and_then(|t| t.table())
-                            .is_some_and(|v| v.schema == *schema && v.table == table_name)
-                        {
-                            p.selected
+            for schema in &s.tree.schemas {
+                let schema_key = schema.clone();
+                let schema_match = matches(&needle, schema);
+                let match_obj = |name: &str| schema_match || matches(&needle, name);
+                let objects_here = s.tree.objects.get(schema.as_str());
+                let has_obj_match = objects_here.is_some_and(|objects| {
+                    objects.tables.iter().any(|t| matches(&needle, &t.name))
+                        || objects.views.iter().any(|v| matches(&needle, v))
+                        || objects.sequences.iter().any(|q| matches(&needle, q))
+                        || objects.functions.iter().any(|f| matches(&needle, &f.name))
+                });
+                let loading = s.tree.loading.contains(&format!("s:{schema}"));
+                if !needle.is_empty() && !schema_match && !has_obj_match && !loading {
+                    continue;
+                }
+                any_match = true;
+                let expanded = s.tree.expanded.contains(&format!("s:{schema}"))
+                    || (!needle.is_empty() && objects_here.is_some());
+                let mut schema_row = row()
+                    .key(format!("tree-schema-{schema}"))
+                    .role("button")
+                    .label(format!("Schema {schema}"))
+                    .focusable(true)
+                    .press_on_return()
+                    .cursor(Cursor::Pointer)
+                    .w_full()
+                    .h(24.0)
+                    .px(8.0)
+                    .gap(5.0)
+                    .center_y()
+                    .radius(5.0)
+                    .hover_fill(p.hover)
+                    .on_press(move |s: &mut Esploro| s.toggle_schema(schema_key.clone()))
+                    .child(icon_el(
+                        if expanded {
+                            Icon::ChevronDown
                         } else {
-                            Color::TRANSPARENT
-                        };
-                        let mut table_row = row()
-                            .key(format!("tree-table-{schema}-{}", table.name))
-                            .w_full()
-                            .h(24.0)
-                            .px(8.0)
-                            .gap(4.0)
-                            .center_y()
-                            .radius(5.0)
-                            .fill(row_fill)
-                            .hover_fill(p.hover);
-                        table_row = table_row.child(
-                            el().key(format!("tree-cols-{schema}-{}", table.name))
-                                .role("button")
-                                .label(format!("Toggle columns for {}", table.name))
-                                .focusable(true)
-                                .press_on_return()
-                                .cursor(Cursor::Pointer)
-                                .size(16.0, 20.0)
-                                .center()
-                                .on_press(move |s: &mut Esploro| {
-                                    s.toggle_table_columns(schema2.clone(), table_name.clone())
-                                })
-                                .child(icon_el(
-                                    if cols_loading || cols_open {
-                                        Icon::ChevronDown
-                                    } else {
-                                        Icon::ChevronRight
-                                    },
-                                    9.0,
-                                    p.text_tertiary,
-                                )),
-                        );
-                        let schema3 = schema.clone();
-                        let tname = table.name.clone();
-                        table_row = table_row.child(
-                            el().key(format!("tree-open-{schema}-{}", table.name))
-                                .role("button")
-                                .label(format!("Open table {schema}.{}", table.name))
-                                .focusable(true)
-                                .press_on_return()
-                                .cursor(Cursor::Pointer)
+                            Icon::ChevronRight
+                        },
+                        10.0,
+                        p.text_tertiary,
+                    ))
+                    .child(icon_el(Icon::Layers, 12.0, p.keyword))
+                    .child(
+                        text(schema.clone())
+                            .font(theme::body())
+                            .color(p.text)
+                            .grow(1.0)
+                            .truncate(),
+                    );
+                if loading {
+                    schema_row =
+                        schema_row.child(text("…").font(theme::label()).color(p.text_tertiary));
+                }
+                scroll = scroll.child(schema_row);
+                if expanded {
+                    if let Some(objects) = s.tree.objects.get(schema.as_str()).cloned() {
+                        let tables: Vec<_> = objects
+                            .tables
+                            .into_iter()
+                            .filter(|table| match_obj(&table.name))
+                            .collect();
+                        if !tables.is_empty() {
+                            scroll = scroll.child(group_row(ui, "Tables", tables.len()));
+                        }
+                        for table in tables {
+                            let schema2 = schema.clone();
+                            let table_name = table.name.clone();
+                            let col_key = format!("t:{}.{}", schema, table_name);
+                            let cols_open = s.tree.expanded.contains(&col_key);
+                            let cols_loading = s.tree.loading.contains(&col_key);
+                            let table_matched = matches(&needle, &table_name);
+                            let row_fill = if s
+                                .tabs
+                                .get(s.active)
+                                .and_then(|t| t.table())
+                                .is_some_and(|v| v.schema == *schema && v.table == table_name)
+                            {
+                                selected_fill(p)
+                            } else {
+                                Color::TRANSPARENT
+                            };
+                            let menu_schema = schema.clone();
+                            let menu_table = table_name.clone();
+                            let mut table_row = row()
+                                .key(format!("tree-table-{schema}-{}", table.name))
+                                .w_full()
                                 .h(24.0)
-                                .grow(1.0)
+                                .px(8.0)
+                                .gap(4.0)
+                                .center_y()
+                                .radius(6.0)
+                                .fill(row_fill)
+                                .hover_fill(p.hover)
+                                .on_secondary_press(
+                                    move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
+                                        let schema = menu_schema.clone();
+                                        let table = menu_table.clone();
+                                        tx.popup_menu(
+                                            table_menu(),
+                                            at,
+                                            move |s: &mut Esploro, picked, tx| match picked {
+                                                Some("open") => {
+                                                    s.open_table(schema.clone(), table.clone())
+                                                }
+                                                Some("columns") => s.toggle_table_columns(
+                                                    schema.clone(),
+                                                    table.clone(),
+                                                ),
+                                                Some("copy") => {
+                                                    tx.copy(format!("{schema}.{table}"));
+                                                    s.toast("Qualified name copied", false);
+                                                }
+                                                _ => {}
+                                            },
+                                        );
+                                    },
+                                );
+                            table_row = table_row.child(
+                                el().key(format!("tree-cols-{schema}-{}", table.name))
+                                    .role("button")
+                                    .label(format!("Toggle columns for {}", table.name))
+                                    .focusable(true)
+                                    .press_on_return()
+                                    .cursor(Cursor::Pointer)
+                                    .size(16.0, 20.0)
+                                    .center()
+                                    .on_press(move |s: &mut Esploro| {
+                                        s.toggle_table_columns(schema2.clone(), table_name.clone())
+                                    })
+                                    .child(icon_el(
+                                        if cols_loading || cols_open {
+                                            Icon::ChevronDown
+                                        } else {
+                                            Icon::ChevronRight
+                                        },
+                                        9.0,
+                                        p.text_tertiary,
+                                    )),
+                            );
+                            let schema3 = schema.clone();
+                            let tname = table.name.clone();
+                            table_row = table_row.child(
+                                el().key(format!("tree-open-{schema}-{}", table.name))
+                                    .role("button")
+                                    .label(format!("Open table {schema}.{}", table.name))
+                                    .focusable(true)
+                                    .press_on_return()
+                                    .cursor(Cursor::Pointer)
+                                    .h(24.0)
+                                    .grow(1.0)
+                                    .gap(5.0)
+                                    .center_y()
+                                    .on_press(move |s: &mut Esploro| {
+                                        s.open_table(schema3.clone(), tname.clone())
+                                    })
+                                    .child(icon_el(Icon::Table, 12.0, p.string))
+                                    .child(
+                                        text(table.name.clone())
+                                            .font(theme::body())
+                                            .color(p.text)
+                                            .grow(1.0)
+                                            .truncate(),
+                                    )
+                                    .child(
+                                        text(
+                                            table
+                                                .estimated_row_count
+                                                .map(|n| n.to_string())
+                                                .unwrap_or_default(),
+                                        )
+                                        .font(theme::mono(10.0))
+                                        .color(p.text_tertiary),
+                                    ),
+                            );
+                            scroll = scroll.child(table_row);
+                            if cols_open
+                                && let Some(columns) =
+                                    s.tree.columns.get(&(schema.clone(), table.name.clone()))
+                            {
+                                for column in columns {
+                                    if !schema_match
+                                        && !table_matched
+                                        && !matches(&needle, &column.name)
+                                    {
+                                        continue;
+                                    }
+                                    let color = if column.is_primary_key {
+                                        p.warning
+                                    } else {
+                                        p.text_tertiary
+                                    };
+                                    scroll = scroll.child(
+                                        row()
+                                            .key(format!(
+                                                "tree-col-{schema}-{}-{}",
+                                                table.name, column.name
+                                            ))
+                                            .w_full()
+                                            .h(22.0)
+                                            .px(36.0)
+                                            .gap(5.0)
+                                            .center_y()
+                                            .child(icon_el(
+                                                if column.is_primary_key {
+                                                    Icon::Key
+                                                } else {
+                                                    Icon::Column
+                                                },
+                                                10.0,
+                                                color,
+                                            ))
+                                            .child(
+                                                text(column.name.clone())
+                                                    .font(theme::mono(11.0))
+                                                    .color(p.text_secondary)
+                                                    .grow(1.0)
+                                                    .truncate(),
+                                            )
+                                            .child(
+                                                text(column.data_type.clone())
+                                                    .font(theme::mono(9.5))
+                                                    .color(p.text_tertiary),
+                                            ),
+                                    );
+                                }
+                            }
+                        }
+                        let views: Vec<_> = objects
+                            .views
+                            .into_iter()
+                            .filter(|view| match_obj(view))
+                            .collect();
+                        if !views.is_empty() {
+                            scroll = scroll.child(group_row(ui, "Views", views.len()));
+                        }
+                        for view in views {
+                            let schema2 = schema.clone();
+                            let name = view.clone();
+                            let menu_schema = schema.clone();
+                            let menu_view = view.clone();
+                            let view_row = row()
+                                .key(format!("tree-view-{schema}-{view}"))
+                                .role("button")
+                                .label(format!("Open view {schema}.{view}"))
+                                .focusable(true)
+                                .press_on_return()
+                                .cursor(Cursor::Pointer)
+                                .w_full()
+                                .h(24.0)
+                                .px(22.0)
                                 .gap(5.0)
                                 .center_y()
+                                .radius(6.0)
+                                .hover_fill(p.hover)
                                 .on_press(move |s: &mut Esploro| {
-                                    s.open_table(schema3.clone(), tname.clone())
+                                    s.open_table(schema2.clone(), name.clone())
                                 })
-                                .child(icon_el(Icon::Table, 12.0, p.string))
+                                .on_secondary_press(
+                                    move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
+                                        let schema = menu_schema.clone();
+                                        let view = menu_view.clone();
+                                        tx.popup_menu(
+                                            view_menu(),
+                                            at,
+                                            move |s: &mut Esploro, picked, tx| match picked {
+                                                Some("open") => {
+                                                    s.open_table(schema.clone(), view.clone())
+                                                }
+                                                Some("copy") => {
+                                                    tx.copy(format!("{schema}.{view}"));
+                                                    s.toast("Qualified name copied", false);
+                                                }
+                                                _ => {}
+                                            },
+                                        );
+                                    },
+                                )
+                                .child(icon_el(Icon::View, 12.0, p.number))
                                 .child(
-                                    text(table.name.clone())
+                                    text(view.clone())
                                         .font(theme::body())
                                         .color(p.text)
                                         .grow(1.0)
                                         .truncate(),
-                                )
-                                .child(
-                                    text(
-                                        table
-                                            .estimated_row_count
-                                            .map(|n| n.to_string())
-                                            .unwrap_or_default(),
-                                    )
-                                    .font(theme::mono(10.0))
-                                    .color(p.text_tertiary),
-                                ),
-                        );
-                        scroll = scroll.child(table_row);
-                        if cols_open
-                            && let Some(columns) =
-                                s.tree.columns.get(&(schema.clone(), table.name.clone()))
-                        {
-                            for column in columns {
-                                let color = if column.is_primary_key {
-                                    p.warning
-                                } else {
-                                    p.text_tertiary
-                                };
+                                );
+                            scroll = scroll.child(view_row);
+                        }
+                        let sequences: Vec<_> = objects
+                            .sequences
+                            .into_iter()
+                            .filter(|seq| match_obj(seq))
+                            .collect();
+                        if !sequences.is_empty() {
+                            scroll = scroll.child(group_row(ui, "Sequences", sequences.len()));
+                            for seq in &sequences {
                                 scroll = scroll.child(
                                     row()
-                                        .key(format!(
-                                            "tree-col-{schema}-{}-{}",
-                                            table.name, column.name
-                                        ))
                                         .w_full()
-                                        .h(22.0)
-                                        .px(36.0)
+                                        .h(24.0)
+                                        .px(22.0)
                                         .gap(5.0)
                                         .center_y()
-                                        .child(icon_el(
-                                            if column.is_primary_key {
-                                                Icon::Key
-                                            } else {
-                                                Icon::Column
-                                            },
-                                            10.0,
-                                            color,
-                                        ))
+                                        .child(icon_el(Icon::Sequence, 12.0, p.enum_color))
+                                        .child(text(seq.clone()).font(theme::body()).color(p.text)),
+                                );
+                            }
+                        }
+                        let functions: Vec<_> = objects
+                            .functions
+                            .into_iter()
+                            .filter(|fun| match_obj(&fun.name))
+                            .collect();
+                        if !functions.is_empty() {
+                            scroll = scroll.child(group_row(ui, "Functions", functions.len()));
+                            for fun in &functions {
+                                scroll = scroll.child(
+                                    row()
+                                        .w_full()
+                                        .h(24.0)
+                                        .px(22.0)
+                                        .gap(5.0)
+                                        .center_y()
+                                        .child(icon_el(Icon::Function, 12.0, p.type_color))
                                         .child(
-                                            text(column.name.clone())
-                                                .font(theme::mono(11.0))
-                                                .color(p.text_secondary)
-                                                .grow(1.0)
-                                                .truncate(),
+                                            text(fun.name.clone())
+                                                .font(theme::mono(12.0))
+                                                .color(p.text),
                                         )
                                         .child(
-                                            text(column.data_type.clone())
-                                                .font(theme::mono(9.5))
+                                            text(fun.result_type.clone())
+                                                .font(theme::mono(10.0))
                                                 .color(p.text_tertiary),
                                         ),
                                 );
                             }
                         }
+                    } else if loading {
+                        scroll = scroll.child(
+                            text("Loading…")
+                                .font(theme::label())
+                                .color(p.text_tertiary)
+                                .px(18.0),
+                        );
                     }
-                    if !objects.views.is_empty() {
-                        scroll = scroll.child(group_row(ui, "Views", objects.views.len()));
-                    }
-                    for view in objects.views {
-                        let schema2 = schema.clone();
-                        let name = view.clone();
-                        let view_row = row()
-                            .key(format!("tree-view-{schema}-{view}"))
-                            .role("button")
-                            .label(format!("Open view {schema}.{view}"))
-                            .focusable(true)
-                            .press_on_return()
-                            .cursor(Cursor::Pointer)
-                            .w_full()
-                            .h(24.0)
-                            .px(22.0)
-                            .gap(5.0)
-                            .center_y()
-                            .radius(5.0)
-                            .hover_fill(p.hover)
-                            .on_press(move |s: &mut Esploro| {
-                                s.open_table(schema2.clone(), name.clone())
-                            })
-                            .child(icon_el(Icon::View, 12.0, p.number))
-                            .child(
-                                text(view.clone())
-                                    .font(theme::body())
-                                    .color(p.text)
-                                    .grow(1.0)
-                                    .truncate(),
-                            );
-                        scroll = scroll.child(view_row);
-                    }
-                    if !objects.sequences.is_empty() {
-                        scroll = scroll.child(group_row(ui, "Sequences", objects.sequences.len()));
-                        for seq in &objects.sequences {
-                            scroll = scroll.child(
-                                row()
-                                    .w_full()
-                                    .h(24.0)
-                                    .px(22.0)
-                                    .gap(5.0)
-                                    .center_y()
-                                    .child(icon_el(Icon::Sequence, 12.0, p.enum_color))
-                                    .child(text(seq.clone()).font(theme::body()).color(p.text)),
-                            );
-                        }
-                    }
-                    if !objects.functions.is_empty() {
-                        scroll = scroll.child(group_row(ui, "Functions", objects.functions.len()));
-                        for fun in &objects.functions {
-                            scroll = scroll.child(
-                                row()
-                                    .w_full()
-                                    .h(24.0)
-                                    .px(22.0)
-                                    .gap(5.0)
-                                    .center_y()
-                                    .child(icon_el(Icon::Function, 12.0, p.type_color))
-                                    .child(
-                                        text(fun.name.clone())
-                                            .font(theme::mono(12.0))
-                                            .color(p.text),
-                                    )
-                                    .child(
-                                        text(fun.result_type.clone())
-                                            .font(theme::mono(10.0))
-                                            .color(p.text_tertiary),
-                                    ),
-                            );
-                        }
-                    }
-                } else if loading {
-                    scroll = scroll.child(
-                        text("Loading…")
-                            .font(theme::label())
-                            .color(p.text_tertiary)
-                            .px(24.0),
-                    );
                 }
             }
         }
     }
 
     // Saved queries
-    if !s.saved_queries.is_empty() {
-        scroll = scroll.child(el().w_full().h(1.0).my(6.0).fill(p.separator));
+    let saved: Vec<&crate::SavedQuery> = s
+        .saved_queries
+        .iter()
+        .filter(|q| matches(&needle, &q.name))
+        .collect();
+    if !saved.is_empty() {
+        any_match = true;
+        scroll = scroll.child(el().w_full().h(ui.hair).my(6.0).fill(p.separator));
         scroll = scroll.child(
             row()
                 .w_full()
                 .h(28.0)
-                .px(10.0)
+                .px(6.0)
                 .gap(4.0)
                 .center_y()
                 .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
@@ -774,7 +1035,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         .grow(1.0),
                 ),
         );
-        for q in &s.saved_queries {
+        for q in saved {
             let id = q.id.clone();
             let name = q.name.clone();
             let open_name = q.name.clone();
@@ -825,7 +1086,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                             .radius(4.0)
                             .hover_fill(p.selected)
                             .on_press(move |s: &mut Esploro| {
-                                s.confirm = Some(Confirm {
+                                s.ask(Confirm {
                                     title: "Delete saved query?".into(),
                                     detail: "This removes the saved query.".into(),
                                     action: ConfirmAction::DeleteSavedQuery(del_id.clone()),
@@ -837,7 +1098,20 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
         }
     }
 
-    panel = panel.child(scroll);
+    if !needle.is_empty() && !any_match {
+        scroll = scroll.child(
+            text("No matches")
+                .font(theme::body())
+                .color(p.text_secondary)
+                .align(Align::Center)
+                .w_full()
+                .mt(18.0),
+        );
+    }
+
+    panel = panel
+        .child(sidebar_search(s, ui))
+        .child(scroll.scroll_bar(&ui.kit));
     panel
 }
 
@@ -862,6 +1136,39 @@ fn group_row(ui: &Ui, label: &str, count: usize) -> El {
         )
 }
 
+fn table_menu() -> PopupMenu {
+    PopupMenu::new()
+        .item(PopupItem::new("open", "Open Table"))
+        .item(PopupItem::new("columns", "Toggle Columns"))
+        .separator()
+        .item(PopupItem::new("copy", "Copy Qualified Name").symbol("doc.on.doc"))
+}
+
+fn view_menu() -> PopupMenu {
+    PopupMenu::new()
+        .item(PopupItem::new("open", "Open View"))
+        .separator()
+        .item(PopupItem::new("copy", "Copy Qualified Name").symbol("doc.on.doc"))
+}
+
+fn connection_menu(connected: bool, is_demo: bool) -> PopupMenu {
+    let mut menu = PopupMenu::new().item(PopupItem::new(
+        "connect",
+        if connected { "Open" } else { "Connect" },
+    ));
+    if !is_demo {
+        menu = menu
+            .separator()
+            .item(PopupItem::new("edit", "Edit Connection…").symbol("pencil"))
+            .item(
+                PopupItem::new("delete", "Delete Connection…")
+                    .destructive(true)
+                    .symbol("trash"),
+            );
+    }
+    menu
+}
+
 fn connection_row(
     ui: &Ui,
     profile: &esploro_core::ConnectionProfile,
@@ -872,8 +1179,10 @@ fn connection_row(
     let p = ui.p;
     let edit_id = profile.id.clone();
     let delete_id = profile.id.clone();
+    let delete_name = profile.display_name.clone();
     let connect_id = profile.id.clone();
     let connect_label = if connected { "Open" } else { "Connect" };
+    let menu_id = profile.id.clone();
 
     let mut actions = row().gap(2.0).center_y();
     actions = actions.child(
@@ -886,7 +1195,7 @@ fn connection_row(
             .cursor(Cursor::Pointer)
             .size(22.0, 22.0)
             .center()
-            .radius(5.0)
+            .radius(6.0)
             .hover_fill(p.selected)
             .on_press(move |s: &mut Esploro| s.connect_profile(connect_id.clone()))
             .child(icon_el(
@@ -910,7 +1219,7 @@ fn connection_row(
                     .cursor(Cursor::Pointer)
                     .size(22.0, 22.0)
                     .center()
-                    .radius(5.0)
+                    .radius(6.0)
                     .hover_fill(p.selected)
                     .on_press(move |s: &mut Esploro| {
                         let profile = s.connections.iter().find(|p| p.id == edit_id).cloned();
@@ -927,11 +1236,11 @@ fn connection_row(
                     .cursor(Cursor::Pointer)
                     .size(22.0, 22.0)
                     .center()
-                    .radius(5.0)
+                    .radius(6.0)
                     .hover_fill(p.selected)
                     .on_press(move |s: &mut Esploro| {
-                        s.confirm = Some(Confirm {
-                            title: "Delete connection?".into(),
+                        s.ask(Confirm {
+                            title: format!("Delete {delete_name}?"),
                             detail: "This removes the saved connection and its Keychain password."
                                 .into(),
                             action: ConfirmAction::DeleteConnection(
@@ -948,23 +1257,37 @@ fn connection_row(
         .key(format!("conn-{}", profile.id))
         .w_full()
         .px(8.0)
-        .py(4.0)
-        .gap(6.0)
+        .py(5.0)
+        .gap(7.0)
         .center_y()
-        .border_sides(
-            [2.0, 0.0, 0.0, 0.0],
-            if connected {
-                p.accent
-            } else {
-                Color::TRANSPARENT
-            },
-        )
+        .radius(8.0)
         .fill(if connected {
-            p.selected
+            selected_fill(p)
         } else {
             Color::TRANSPARENT
         })
         .hover_fill(p.hover)
+        .on_secondary_press(move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
+            let id = menu_id.clone();
+            tx.popup_menu(
+                connection_menu(connected, is_demo),
+                at,
+                move |s: &mut Esploro, picked, _tx| match picked {
+                    Some("connect") => s.connect_profile(id.clone()),
+                    Some("edit") => {
+                        let profile = s.connections.iter().find(|p| p.id == id).cloned();
+                        s.open_connection_form(profile.as_ref());
+                    }
+                    Some("delete") => s.ask(Confirm {
+                        title: "Delete connection?".into(),
+                        detail: "This removes the saved connection and its Keychain password."
+                            .into(),
+                        action: ConfirmAction::DeleteConnection(id.clone(), String::new()),
+                    }),
+                    _ => {}
+                },
+            );
+        })
         .child(
             el().size(8.0, 8.0)
                 .radius(4.0)
@@ -989,14 +1312,14 @@ fn connection_row(
                 .gap(0.0)
                 .child(
                     text(profile.display_name.clone())
-                        .font(theme::body())
+                        .font(theme::row_title())
                         .color(p.text)
                         .truncate(),
                 )
                 .child(
                     text(meta.to_string())
                         .font(theme::label())
-                        .color(p.text_tertiary)
+                        .color(p.text_secondary)
                         .truncate(),
                 ),
         )
@@ -1008,13 +1331,13 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
     let mut bar = row()
         .key("tabbar")
         .w_full()
-        .h(36.0)
+        .h(34.0)
         .px(8.0)
-        .pt(4.0)
+        .pt(5.0)
         .gap(2.0)
         .items_end()
         .fill(p.sidebar)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator);
+        .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator);
     for (index, tab) in s.tabs.iter().enumerate() {
         let active = index == s.active;
         let id = tab.id;
@@ -1037,13 +1360,27 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
             .px(10.0)
             .gap(6.0)
             .center_y()
-            .radius(6.0)
+            .radius(7.0)
             .fill(if active { p.bg } else { Color::TRANSPARENT })
             .hover_fill(if active { p.bg } else { p.control })
             .on_press(move |s: &mut Esploro, _tx: &mut Tx| {
                 if let Some(pos) = s.tabs.iter().position(|t| t.id == id) {
                     s.active = pos;
                 }
+            })
+            .on_secondary_press(move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
+                let close_id = id;
+                tx.popup_menu(
+                    PopupMenu::new()
+                        .item(PopupItem::new("close", "Close Tab").symbol("xmark"))
+                        .item(PopupItem::new("close-others", "Close Other Tabs")),
+                    at,
+                    move |s: &mut Esploro, picked, _tx| match picked {
+                        Some("close") => s.close_tab(close_id),
+                        Some("close-others") => s.close_other_tabs(close_id),
+                        _ => {}
+                    },
+                );
             });
         if let Some(icon) = icon {
             item = item.child(icon_el(
@@ -1074,18 +1411,7 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
                     .center()
                     .radius(4.0)
                     .hover_fill(p.selected)
-                    .on_press(move |s: &mut Esploro, _tx: &mut Tx| {
-                        if let Some(pos) = s.tabs.iter().position(|t| t.id == id) {
-                            s.tabs.remove(pos);
-                            if s.tabs.is_empty() {
-                                s.open_welcome();
-                            } else if s.active >= s.tabs.len() {
-                                s.active = s.tabs.len() - 1;
-                            } else if pos < s.active {
-                                s.active -= 1;
-                            }
-                        }
-                    })
+                    .on_press(move |s: &mut Esploro, _tx: &mut Tx| s.close_tab(id))
                     .child(icon_el(Icon::X, 9.0, p.text_tertiary)),
             );
         bar = bar.child(item);
@@ -1118,7 +1444,7 @@ fn status_bar(s: &Esploro, ui: &Ui) -> El {
         .gap(6.0)
         .center_y()
         .fill(p.sidebar)
-        .border_sides([1.0, 0.0, 0.0, 0.0], p.separator);
+        .border_sides([ui.hair, 0.0, 0.0, 0.0], p.separator);
     if let Some(session) = &s.session {
         bar = bar
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
@@ -1445,9 +1771,10 @@ fn palette_modal(s: &Esploro, ui: &Ui) -> El {
         .max_h(420.0)
         .gap(6.0)
         .padding(8.0)
-        .radius(10.0)
+        .radius(12.0)
         .fill(p.bg)
         .border(1.0, p.separator)
+        .shadow(12.0, 36.0, Color::BLACK.alpha(0.18))
         .child(
             text_input(query, theme::body())
                 .key("palette-input")
@@ -1500,9 +1827,10 @@ fn confirm_modal(s: &Esploro, ui: &Ui) -> El {
                 .key("confirm-card")
                 .w(400.0)
                 .gap(0.0)
-                .radius(10.0)
+                .radius(12.0)
                 .fill(p.bg)
                 .border(1.0, p.separator)
+                .shadow(12.0, 36.0, Color::BLACK.alpha(0.18))
                 .padding(20.0)
                 .child(
                     text(confirm.title.clone())
@@ -1527,7 +1855,7 @@ fn confirm_modal(s: &Esploro, ui: &Ui) -> El {
                                 .on_press(|s: &mut Esploro| s.confirm = None),
                         )
                         .child(
-                            primary_button(ui, "confirm-ok", "Confirm")
+                            primary_button(ui, "confirm-ok", confirm.action_label())
                                 .on_press(|s: &mut Esploro| s.run_confirm()),
                         ),
                 ),

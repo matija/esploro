@@ -4,6 +4,7 @@ use crate::ui::{Ui, ghost_button, icon_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, RolesView};
 use esploro_core::DbDriver;
 use rune::{Color, Cursor, Cx, El, col, el, row, text, text_input};
+use rune_kit::ScrollBar;
 
 fn roles_for(s: &Esploro, tab_id: u64) -> Option<&RolesView> {
     s.tabs
@@ -223,7 +224,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .padding(8.0)
         .fill(p.sidebar)
         .scroll(rune::ScrollSpec::default())
-        .border_sides([0.0, 1.0, 0.0, 0.0], p.separator);
+        .scroll_bar(&ui.kit)
+        .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator);
 
     if view.loading {
         list = list.child(
@@ -300,7 +302,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .h_full()
         .padding(20.0)
         .gap(14.0)
-        .scroll(rune::ScrollSpec::default());
+        .scroll(rune::ScrollSpec::default())
+        .scroll_bar(&ui.kit);
 
     if let Some(selected) = &view.selected {
         if let Some(role) = view.roles.iter().find(|r| &r.name == selected) {
@@ -346,7 +349,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                                 {
                                     let name = role.name.clone();
                                     move |s: &mut Esploro| {
-                                        s.confirm = Some(Confirm {
+                                        s.ask(Confirm {
                                             title: "Drop role?".into(),
                                             detail: format!("This runs DROP ROLE \"{}\".", name),
                                             action: ConfirmAction::DropRole {

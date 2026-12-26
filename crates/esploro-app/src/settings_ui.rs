@@ -6,6 +6,7 @@ use esploro_core::mcp::activity::ActivityStatus;
 use esploro_core::mcp::lifecycle::McpStatus;
 use rune::tok::type_;
 use rune::{Color, Cursor, Cx, El, Tx, col, el, row, text, text_input};
+use rune_kit::ScrollBar;
 
 const SECTIONS: [(SettingsSection, &str); 7] = [
     (SettingsSection::Appearance, "Appearance"),
@@ -75,6 +76,7 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
         SettingsSection::License => license(s, ui, main),
         SettingsSection::About => about(s, ui, main),
     };
+    main = main.scroll_bar(&ui.kit);
 
     col().key("settings-view").w_full().h_full().child(
         row()
@@ -363,7 +365,7 @@ fn mcp(s: &Esploro, ui: &Ui, mut main: El) -> El {
             )
             .child(
                 ghost_button(ui, "mcp-replace-token", "Replace token").on_press(|s: &mut Esploro| {
-                    s.confirm = Some(Confirm {
+                    s.ask(Confirm {
                         title: "Replace MCP token?".into(),
                         detail: "The old token stops working on new and existing HTTP connections."
                             .into(),
