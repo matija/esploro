@@ -67,7 +67,7 @@ do not publish a release.
 
 ### Configure GitHub Actions
 
-In **Settings → Environments**, create an environment named `release`.
+In **Settings → Environments**, create an environment named `esploro-prod-release`.
 Restrict deployments to the `main` branch. Add these environment secrets:
 
 | Secret | Value |
