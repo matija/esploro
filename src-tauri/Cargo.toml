@@ -47,7 +47,7 @@ specta-typescript = "=0.0.12"
 tauri-plugin-log = "=2.8.0"
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libc = "=0.2.186"
+libc = "=0.2.191"
 security-framework = "=2.11.1"
 
 [dev-dependencies]

@@ -1,0 +1,17 @@
+[package]
+name = "esploro-app"
+version = "0.12.9"
+edition = "2024"
+publish = false
+
+[[bin]]
+name = "esploro"
+path = "src/main.rs"
+
+[dependencies]
+rune = { workspace = true }
+rune-kit = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+esploro-core = { path = "../esploro-core" }
+tokio = { version = "=1.52.3", features = ["full"] }
