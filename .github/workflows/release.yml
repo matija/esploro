@@ -43,6 +43,12 @@ jobs:
           node-version: 22
       - name: Install Rust targets
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - name: Cache release dependencies
+        uses: swatinem/rust-cache@v2
+        with:
+          key: macos-release
+          cache-bin: false
+          cache-on-failure: true
       - name: Build, sign, and notarize both architectures
         env:
           APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
