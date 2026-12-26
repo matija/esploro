@@ -3,7 +3,7 @@ use crate::theme;
 use crate::ui::{Ui, ghost_button, icon_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, RolesView};
 use esploro_core::DbDriver;
-use rune::{Color, Cursor, Cx, El, col, el, row, text, text_input};
+use rune::{Align, Color, Cursor, Cx, El, col, el, row, text, text_input};
 use rune_kit::ScrollBar;
 
 fn roles_for(s: &Esploro, tab_id: u64) -> Option<&RolesView> {
@@ -122,6 +122,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .key(format!("role-new-name-{tab_id}"))
             .label("Role name")
             .placeholder("Role name", p.text_tertiary)
+            .align_y(Align::Center)
             .color(p.text)
             .h(28.0)
             .px(8.0)
@@ -135,6 +136,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .key(format!("role-new-password-{tab_id}"))
             .label("Password")
             .placeholder("Password (optional)", p.text_tertiary)
+            .align_y(Align::Center)
             .color(p.text)
             .h(28.0)
             .px(8.0)

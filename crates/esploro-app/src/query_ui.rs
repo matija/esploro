@@ -3,7 +3,7 @@ use crate::icons::{Icon, icon_el};
 use crate::theme;
 use crate::ui::{Ui, ghost_button, primary_button};
 use crate::{Esploro, GridTarget, QueryView};
-use rune::{Color, Cx, El, Tx, col, el, row, text, text_input};
+use rune::{Align, Color, Cx, El, Tx, col, el, row, text, text_input};
 use rune_kit::{CodeEditor, ScrollBar};
 
 fn query_for(s: &Esploro, tab_id: u64) -> Option<&QueryView> {
@@ -30,6 +30,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .key(format!("query-name-{tab_id}"))
         .label("Saved query name")
         .placeholder("Query name", p.text_tertiary)
+        .align_y(Align::Center)
         .color(p.text)
         .h(28.0)
         .px(9.0)

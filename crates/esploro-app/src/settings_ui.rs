@@ -5,7 +5,7 @@ use crate::{Confirm, ConfirmAction, Esploro, SettingsSection};
 use esploro_core::license::LicenseTier;
 use esploro_core::mcp::activity::ActivityStatus;
 use esploro_core::mcp::lifecycle::McpStatus;
-use rune::{Color, Cursor, Cx, El, TextStyle, Tx, col, el, row, text, text_input};
+use rune::{Align, Color, Cursor, Cx, El, TextStyle, Tx, col, el, row, text, text_input};
 use rune_kit::ScrollBar;
 
 type NavItem = (SettingsSection, &'static str, Icon);
@@ -892,6 +892,7 @@ fn license(s: &Esploro, ui: &Ui) -> El {
         .label("License key")
         .placeholder("Enter license key", p.text_tertiary)
         .single_line()
+        .align_y(Align::Center)
         .color(p.text)
         .h(28.0)
         .px(9.0)
@@ -951,6 +952,29 @@ fn about(s: &Esploro, ui: &Ui) -> El {
             vec![
                 info_row(ui, "Version", env!("CARGO_PKG_VERSION"), false),
                 info_row(ui, "App data", &s.dir.display().to_string(), false),
+                setting_row(
+                    ui,
+                    "Updates",
+                    "Check GitHub for a newer release",
+                    button(
+                        ui,
+                        "about-check-updates",
+                        if s.updates.installing {
+                            "Updating…"
+                        } else if s.updates.available.is_some() {
+                            "Install Update"
+                        } else {
+                            "Check for Updates"
+                        },
+                    )
+                    .on_press(|s: &mut Esploro| {
+                        if s.updates.available.is_some() {
+                            s.updates.install();
+                        } else {
+                            s.updates.check();
+                        }
+                    }),
+                ),
             ],
         ))
         .child(card(

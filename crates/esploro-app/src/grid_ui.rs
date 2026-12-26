@@ -1,7 +1,7 @@
 use esploro_core::data::{CellValue, ResultColumn};
 use rune::{
-    Color, Cursor, El, GrowthSpec, Mods, PointerPress, PopupItem, PopupMenu, TextStyle, Tx, col,
-    el, row, text, text_input,
+    Align, Color, Cursor, El, GrowthSpec, Mods, PointerPress, PopupItem, PopupMenu, TextStyle, Tx,
+    col, el, row, text, text_input,
 };
 use rune_kit::ScrollBar;
 
@@ -478,6 +478,7 @@ fn row_view(
                         .single_line()
                         .key(format!("{prefix}-editor"))
                         .label(format!("Edit {}", column.name))
+                        .align_y(Align::Center)
                         .color(p.text)
                         .h(ROW_H - 4.0)
                         .px(8.0)

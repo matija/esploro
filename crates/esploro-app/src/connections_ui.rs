@@ -3,7 +3,7 @@ use crate::icons::{Icon, icon_el};
 use crate::theme;
 use crate::ui::{Ui, ghost_button, icon_button, primary_button};
 use esploro_core::{DbDriver, SslMode};
-use rune::{Color, Cursor, El, TextEdit, col, el, row, text, text_input};
+use rune::{Align, Color, Cursor, El, TextEdit, col, el, row, text, text_input};
 
 fn field(
     ui: &Ui,
@@ -28,6 +28,7 @@ fn field(
                 .key(format!("input-{key}"))
                 .label(label.to_string())
                 .placeholder(placeholder.to_string(), p.text_tertiary)
+                .align_y(Align::Center)
                 .color(p.text)
                 .h(30.0)
                 .px(8.0)
