@@ -2,8 +2,10 @@ use crate::grid_ui;
 use crate::icons::{Icon, icon_el};
 use crate::theme;
 use crate::ui::{Ui, ghost_button, icon_button};
+use crate::where_clause::{self, SuggestKind, Suggestions};
 use crate::{Confirm, ConfirmAction, Esploro, GridTarget, TableView};
-use rune::{Color, Cx, El, Tx, col, el, row, text, text_input};
+use rune::{Align, Color, Cx, El, Key, KeyEvent, Side, TextHighlight, Tx, col, el, row, text};
+use rune_kit::{CodeEditor, ScrollBar};
 
 fn table_for(s: &Esploro, tab_id: u64) -> Option<&TableView> {
     s.tabs
@@ -47,20 +49,89 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .child(text(view.table.clone()).font(theme::title()).color(p.text)),
         );
 
-    let where_input = text_input(&view.where_input, theme::body())
+    let where_highlights: Vec<TextHighlight> =
+        where_clause::operator_ranges(&view.where_input.text)
+            .into_iter()
+            .map(|range| {
+                TextHighlight::new(range, p.operator.alpha(0.18))
+                    .ring(p.operator.alpha(0.38), 1.0)
+                    .color(p.operator)
+                    .pad(4.0)
+                    .radius(5.0)
+                    .vpad(0.0)
+            })
+            .collect();
+    let where_editor = CodeEditor::new(&view.where_input)
         .key(format!("table-where-{tab_id}"))
         .label("Filter with WHERE")
-        .placeholder("WHERE …", p.text_tertiary)
-        .color(p.text)
+        .language("sql")
+        .syntax_theme(theme::syntax(ui.dark))
+        .style(theme::mono_data(12.0))
+        .line_numbers(false)
+        .highlight_active_line(false)
+        .highlight_matching_brackets(false)
+        .wrap(false)
+        .handle_enter(false)
+        .indent_with_tab(false)
+        .auto_close_pairs(true)
+        .placeholder("WHERE …")
+        .padding(6.0, 3.0)
+        .height(28.0)
+        .plain()
+        .text_highlights(where_highlights)
+        .on_edit(move |s: &mut Esploro| &mut table_for_mut(s, tab_id).unwrap().where_input)
+        .on_change(move |s: &mut Esploro, tx: &mut Tx| {
+            if let Some(view) = table_for_mut(s, tab_id) {
+                if view.where_input.text.contains(['\n', '\r']) {
+                    let cleaned = view.where_input.text.replace(['\n', '\r'], " ");
+                    view.where_input.replace_text(cleaned);
+                }
+                view.where_pick = 0;
+                view.where_dismissed = false;
+            }
+            tx.instant();
+        })
+        .on_input_selection(move |s: &mut Esploro, tx: &mut Tx| {
+            if let Some(view) = table_for_mut(s, tab_id) {
+                view.where_pick = 0;
+            }
+            tx.instant();
+        })
+        .on_focus_change(move |s: &mut Esploro, focused: bool, tx: &mut Tx| {
+            if let Some(view) = table_for_mut(s, tab_id) {
+                view.where_focused = focused;
+                view.where_pick = 0;
+                if !focused {
+                    view.where_dismissed = false;
+                }
+            }
+            tx.instant();
+        })
+        .on_key(move |s: &mut Esploro, ev: &KeyEvent, tx: &mut Tx| where_key(s, tab_id, ev, tx))
+        .on_submit(move |s: &mut Esploro, tx: &mut Tx| {
+            s.apply_table_where(tab_id);
+            tx.instant();
+        })
+        .build(&ui.kit);
+    let where_input = row()
+        .key(format!("table-where-shell-{tab_id}"))
+        .grow(1.0)
+        .min_w(180.0)
+        .max_w(420.0)
         .h(28.0)
-        .px(9.0)
+        .items_center()
+        .px(3.0)
         .radius(8.0)
         .fill(p.control)
-        .border(1.0, Color::TRANSPARENT)
-        .focus_border(p.accent.alpha(0.4))
-        .w(240.0)
-        .on_edit(move |s: &mut Esploro| &mut table_for_mut(s, tab_id).unwrap().where_input)
-        .on_submit(move |s: &mut Esploro, _tx: &mut Tx| s.apply_table_where(tab_id));
+        .border(
+            1.0,
+            if view.where_focused {
+                p.accent.alpha(0.5)
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .child(where_editor.grow(1.0).min_w(0.0));
 
     let run_button = el()
         .key(format!("table-apply-where-{tab_id}"))
@@ -362,4 +433,256 @@ fn empty_state(ui: &Ui, icon: Icon, title: &str, detail: &str) -> El {
                 .font(theme::label())
                 .color(p.text_secondary),
         )
+}
+
+fn where_suggestions_for(s: &Esploro, tab_id: u64) -> Option<Suggestions> {
+    let view = table_for(s, tab_id)?;
+    if !view.where_focused || view.where_dismissed {
+        return None;
+    }
+    let columns = view
+        .data
+        .as_ref()
+        .map(|data| data.columns.as_slice())
+        .unwrap_or(&[]);
+    let driver = s.sql_driver();
+    where_clause::suggestions(
+        &view.where_input.text,
+        view.where_input.focus,
+        columns,
+        &driver,
+    )
+}
+
+fn apply_where_suggestion(
+    s: &mut Esploro,
+    tab_id: u64,
+    suggestions: &Suggestions,
+    index: Option<usize>,
+    tx: &mut Tx,
+) {
+    let driver = s.sql_driver();
+    let Some(view) = table_for_mut(s, tab_id) else {
+        return;
+    };
+    if suggestions.items.is_empty() {
+        return;
+    }
+    let pick = index
+        .unwrap_or(view.where_pick)
+        .min(suggestions.items.len() - 1);
+    let item = suggestions.items[pick].clone();
+    where_clause::apply_completion(&mut view.where_input, suggestions, &item, &driver);
+    view.where_pick = 0;
+    view.where_dismissed = false;
+    tx.instant();
+}
+
+fn where_key(s: &mut Esploro, tab_id: u64, ev: &KeyEvent, tx: &mut Tx) -> bool {
+    let suggestions = where_suggestions_for(s, tab_id);
+    match ev.key {
+        Key::Down => {
+            let Some(suggestions) = suggestions else {
+                return false;
+            };
+            let len = suggestions.items.len();
+            if len == 0 {
+                return false;
+            }
+            if let Some(view) = table_for_mut(s, tab_id) {
+                view.where_pick = (view.where_pick + 1) % len;
+            }
+            tx.instant();
+            true
+        }
+        Key::Up => {
+            let Some(suggestions) = suggestions else {
+                return false;
+            };
+            let len = suggestions.items.len();
+            if len == 0 {
+                return false;
+            }
+            if let Some(view) = table_for_mut(s, tab_id) {
+                view.where_pick = (view.where_pick + len - 1) % len;
+            }
+            tx.instant();
+            true
+        }
+        Key::Tab | Key::Enter => {
+            let Some(suggestions) = suggestions else {
+                return false;
+            };
+            if suggestions.items.is_empty() {
+                return false;
+            }
+            apply_where_suggestion(s, tab_id, &suggestions, None, tx);
+            true
+        }
+        Key::Escape => {
+            if suggestions.is_some() {
+                if let Some(view) = table_for_mut(s, tab_id) {
+                    view.where_dismissed = true;
+                }
+                tx.instant();
+                return true;
+            }
+            let has_text =
+                table_for(s, tab_id).is_some_and(|view| !view.where_input.text.trim().is_empty());
+            if !has_text {
+                return false;
+            }
+            if let Some(view) = table_for_mut(s, tab_id) {
+                view.where_input.replace_text("");
+                view.raw_where.clear();
+                view.where_pick = 0;
+                view.where_dismissed = true;
+                view.page = 0;
+            }
+            s.load_table(tab_id);
+            tx.instant();
+            true
+        }
+        _ => false,
+    }
+}
+
+pub fn where_assist(s: &Esploro, ui: &Ui) -> Option<El> {
+    let tab = s.tabs.get(s.active)?;
+    let view = tab.table()?;
+    if !view.where_focused || view.where_dismissed {
+        return None;
+    }
+    let columns = view
+        .data
+        .as_ref()
+        .map(|data| data.columns.as_slice())
+        .unwrap_or(&[]);
+    let driver = s.sql_driver();
+    let suggestions = where_clause::suggestions(
+        &view.where_input.text,
+        view.where_input.focus,
+        columns,
+        &driver,
+    )?;
+    if suggestions.items.is_empty() {
+        return None;
+    }
+    let tab_id = tab.id;
+    let pick = view.where_pick.min(suggestions.items.len() - 1);
+    let p = ui.p;
+    let rows: Vec<El> = suggestions
+        .items
+        .iter()
+        .enumerate()
+        .map(|(index, item)| {
+            let selected = index == pick;
+            let (ink, sub) = if selected {
+                (p.inverse, p.inverse.alpha(0.75))
+            } else {
+                (p.text, p.text_tertiary)
+            };
+            let glyph = match item.kind {
+                SuggestKind::Column => Icon::Column,
+                SuggestKind::Operator => Icon::Filter,
+                SuggestKind::Keyword => Icon::Terminal,
+            };
+            row()
+                .key(format!("where-suggest-{tab_id}-{index}"))
+                .role("option")
+                .label(format!("{} {}", item.label, item.detail))
+                .checked(selected)
+                .w_full()
+                .h(26.0)
+                .px(8.0)
+                .gap(7.0)
+                .center_y()
+                .radius(6.0)
+                .fill(if selected {
+                    p.accent
+                } else {
+                    Color::TRANSPARENT
+                })
+                .hover_fill(if selected { p.accent } else { p.hover })
+                .cursor(rune::Cursor::Pointer)
+                .press_on_down()
+                .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                    let driver = s.sql_driver();
+                    let Some(view) = table_for_mut(s, tab_id) else {
+                        return;
+                    };
+                    let columns = view
+                        .data
+                        .as_ref()
+                        .map(|data| data.columns.clone())
+                        .unwrap_or_default();
+                    let Some(current) = where_clause::suggestions(
+                        &view.where_input.text,
+                        view.where_input.focus,
+                        &columns,
+                        &driver,
+                    ) else {
+                        return;
+                    };
+                    if current.items.is_empty() {
+                        return;
+                    }
+                    let pick = index.min(current.items.len() - 1);
+                    let item = current.items[pick].clone();
+                    where_clause::apply_completion(&mut view.where_input, &current, &item, &driver);
+                    view.where_pick = 0;
+                    view.where_dismissed = false;
+                    view.where_focused = true;
+                    tx.focus(format!("table-where-{tab_id}"), false);
+                    tx.instant();
+                })
+                .child(icon_el(
+                    glyph,
+                    11.0,
+                    if selected {
+                        p.inverse
+                    } else {
+                        p.text_secondary
+                    },
+                ))
+                .child(
+                    text(item.label.clone())
+                        .font(theme::mono_medium(12.0))
+                        .color(ink)
+                        .grow(1.0)
+                        .truncate(),
+                )
+                .child(text(item.detail.clone()).font(theme::label()).color(sub))
+        })
+        .collect();
+    Some(
+        col()
+            .key("where-suggestions")
+            .role("listbox")
+            .label("WHERE suggestions")
+            .anchored(
+                format!("table-where-shell-{tab_id}"),
+                Side::Bottom,
+                Align::Start,
+                6.0,
+            )
+            .w(320.0)
+            .padding(4.0)
+            .radius(10.0)
+            .fill(p.bg)
+            .border(1.0, p.separator)
+            .shadow(10.0, 28.0, Color::BLACK.alpha(0.18))
+            .child(
+                col()
+                    .w_full()
+                    .gap(1.0)
+                    .scroll(rune::ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .max_h(280.0)
+                    .clip_soft(0.0)
+                    .children(rows)
+                    .scroll_bar(&ui.kit),
+            ),
+    )
 }

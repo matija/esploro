@@ -10,6 +10,7 @@ mod settings_ui;
 mod table_ui;
 mod theme;
 mod ui;
+mod where_clause;
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -157,6 +158,9 @@ pub struct TableView {
     pub sort_direction: Option<SortDirection>,
     pub raw_where: String,
     pub where_input: TextEdit,
+    pub where_pick: usize,
+    pub where_focused: bool,
+    pub where_dismissed: bool,
     pub loading: bool,
     pub error: Option<String>,
     pub generation: u64,
@@ -182,6 +186,9 @@ impl TableView {
             sort_direction: None,
             raw_where: String::new(),
             where_input: TextEdit::default(),
+            where_pick: 0,
+            where_focused: false,
+            where_dismissed: false,
             loading: false,
             error: None,
             generation: 0,
@@ -1527,7 +1534,23 @@ impl Esploro {
         self.load_table(tab_id);
     }
 
+    pub fn sql_driver(&self) -> DbDriver {
+        self.session
+            .as_ref()
+            .map(|session| session.driver.clone())
+            .unwrap_or(DbDriver::Postgres)
+    }
+
     pub fn apply_table_where(&mut self, tab_id: u64) {
+        let driver = self.sql_driver();
+        let columns = self
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .and_then(|t| t.table())
+            .and_then(|view| view.data.as_ref())
+            .map(|data| data.columns.clone())
+            .unwrap_or_default();
         let Some(view) = self
             .tabs
             .iter_mut()
@@ -1536,7 +1559,11 @@ impl Esploro {
         else {
             return;
         };
-        view.raw_where = view.where_input.text.clone();
+        let normalized = where_clause::normalize(&view.where_input.text, &columns, &driver);
+        view.where_input.replace_text(normalized.clone());
+        view.raw_where = normalized.trim().to_string();
+        view.where_pick = 0;
+        view.where_dismissed = false;
         view.page = 0;
         self.load_table(tab_id);
     }
@@ -2360,6 +2387,22 @@ fn scene_dark(s: &mut Esploro) {
     s.dark = true;
 }
 
+fn scene_filter(s: &mut Esploro) {
+    scene_table(s);
+    if let Some(view) = s.tabs.iter_mut().find_map(|t| t.table_mut()) {
+        view.where_input.replace_text("email ilike '%ada%'");
+        view.where_focused = true;
+    }
+}
+
+fn scene_suggest(s: &mut Esploro) {
+    scene_table(s);
+    if let Some(view) = s.tabs.iter_mut().find_map(|t| t.table_mut()) {
+        view.where_input.replace_text("email ");
+        view.where_focused = true;
+    }
+}
+
 pub fn scene_table(s: &mut Esploro) {
     use esploro_core::data::{CellValue, ResultColumn, TableQueryResult};
     s.session = Some(Session {
@@ -2501,6 +2544,8 @@ fn app_spec() -> AppSpec<Esploro> {
             ("table", scene_table),
             ("query", scene_query),
             ("demo", scene_demo_table),
+            ("filter", scene_filter),
+            ("suggest", scene_suggest),
             ("dark-demo", scene_dark_demo),
         ],
         poll: Some(ui::poll),

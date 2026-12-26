@@ -461,3 +461,100 @@ fn cell_context_menu_asks_before_deleting_row() {
     let confirm = rt.state.confirm.as_ref().expect("confirm dialog");
     assert!(matches!(confirm.action, ConfirmAction::DeleteRow { .. }));
 }
+
+#[test]
+fn table_where_autocompletes_columns_and_operators() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        crate::scene_table(s);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let tab_id = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.table().is_some())
+        .unwrap()
+        .id;
+    let key = format!("table-where-{tab_id}");
+    let (x, y) = rt.find(&key).unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    type_text(&mut rt, "em");
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find(&format!("where-suggest-{tab_id}-0")).is_some());
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.where_input.text, "email ");
+    assert!(rt.find(&format!("where-suggest-{tab_id}-0")).is_some());
+    type_text(&mut rt, "li");
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.where_input.text, "email LIKE ''");
+    assert_eq!(view.where_input.focus, 12);
+    type_text(&mut rt, "ada%");
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.where_input.text, "email LIKE 'ada%'");
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.raw_where, "email LIKE 'ada%'");
+}
+
+#[test]
+fn table_where_suggestion_click_and_escape() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        crate::scene_table(s);
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let tab_id = rt
+        .state
+        .tabs
+        .iter()
+        .find(|t| t.table().is_some())
+        .unwrap()
+        .id;
+    let key = format!("table-where-{tab_id}");
+    let (x, y) = rt.find(&key).unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    type_text(&mut rt, "em");
+    rt.frame(1.0 / 60.0);
+    let (sx, sy) = rt.find(&format!("where-suggest-{tab_id}-0")).unwrap();
+    rt.pointer_move(sx, sy);
+    rt.pointer_down(sx, sy);
+    rt.frame(1.0 / 120.0);
+    rt.pointer_up(sx, sy);
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.where_input.text, "email ");
+    assert!(
+        view.where_focused,
+        "where editor should keep focus after suggestion click"
+    );
+    assert_eq!(view.where_input.focus, 6);
+    let (sx, sy) = rt.find(&format!("where-suggest-{tab_id}-6")).unwrap();
+    rt.pointer_move(sx, sy);
+    rt.pointer_down(sx, sy);
+    rt.frame(1.0 / 120.0);
+    rt.pointer_up(sx, sy);
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.where_input.text, "email LIKE ''");
+    rt.key(rune::KeyEvent::from(rune::Key::Escape));
+    rt.frame(1.0 / 60.0);
+    let view = rt.state.tabs.iter().find_map(|t| t.table()).unwrap();
+    assert_eq!(view.where_input.text, "");
+    assert_eq!(view.raw_where, "");
+}

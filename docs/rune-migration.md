@@ -47,6 +47,8 @@ cargo test -p esploro-app --lib
 cargo run -p esploro-app -- --scene demo --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene dark-demo --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene table --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene filter --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene suggest --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene query --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene form --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene settings --snap /tmp/esploro.png
@@ -91,10 +93,15 @@ Tauri app.
 - Sidebar connection list and schema tree with lazy object and column loads.
 - Connection form with PostgreSQL/MySQL driver switch, SSL mode cycle, socket, folder,
   Keychain password, test connection, save, delete confirmation.
-- Table viewer with server paging, WHERE filter chip, total count, sorting, cell editing
+- Table viewer with server paging, SQL-highlighted WHERE bar, total count, sorting, cell editing
   with primary-key/ctid conditions, delete row confirmation, JSON/CSV row copy, and a custom
   virtualized grid (`grid_ui.rs`) with sticky header, row-number gutter, primary-key icons,
   type badges, NULL/boolean/number coloring, enum chips, selection ring, and inline editor.
+- WHERE bar uses `rune-kit` `CodeEditor` with SQL syntax colors, operator badges, and schema
+  completion (`where_clause.rs`): columns with type details, WHERE operators (`=`, `LIKE`,
+  `ILIKE`, `IS NULL`, `IS NOT NULL`, and friends), and logical keywords; Enter/Tab accepts,
+  arrows move, Escape dismisses or clears, and applying normalizes unquoted values and unsafe
+  identifiers to valid SQL for the active driver.
 - Built-in **Atelier Demo** mock database with mock storefront tables, schema tree data,
   roles, read/write table operations, and a small `SELECT` SQL evaluator.
 - Query tabs on `rune-kit` `CodeEditor` with SQL highlighting, line numbers, active line,

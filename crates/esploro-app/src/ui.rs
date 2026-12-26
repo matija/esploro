@@ -231,6 +231,9 @@ pub fn view(s: &Esploro, cx: &mut Cx<Esploro>) -> El {
         .child(topbar(s, &ui, lights))
         .child(body)
         .child(overlays(s, &ui));
+    if let Some(assist) = crate::table_ui::where_assist(s, &ui) {
+        root = root.child(assist);
+    }
     if let Some(request) = &s.menu {
         let mut layer = Vec::new();
         Menu::from_popup_menu(
