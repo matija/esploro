@@ -200,7 +200,7 @@ pub async fn list_schemas(
     database: String,
     state: &AppState,
 ) -> Result<Vec<String>, AppError> {
-    schemas(&session_id, &database, &state).await
+    schemas(&session_id, &database, state).await
 }
 
 pub(crate) async fn schemas(
@@ -241,7 +241,7 @@ pub async fn list_objects(
     schema: String,
     state: &AppState,
 ) -> Result<SchemaObjects, AppError> {
-    objects(session_id, database, schema, &state).await
+    objects(session_id, database, schema, state).await
 }
 
 pub(crate) async fn objects(
@@ -377,7 +377,7 @@ pub async fn list_columns(
     table: String,
     state: &AppState,
 ) -> Result<Vec<ColumnDef>, AppError> {
-    columns(session_id, database, schema, table, &state).await
+    columns(session_id, database, schema, table, state).await
 }
 
 pub(crate) async fn columns(

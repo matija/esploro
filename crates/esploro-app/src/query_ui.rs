@@ -1,31 +1,30 @@
 use std::borrow::Cow;
 
-use crate::ui::{ghost_button, primary_button, Ui};
+use crate::ui::{Ui, ghost_button, primary_button};
 use crate::{Esploro, QueryResultView, QueryView};
 use rune::tok::type_;
-use rune::{Color, Cx, El, Tx, col, el, row, text, text_input};
-use rune_kit::{Cell, CodeEditor, Table, TableColumn, TableState};
+use rune::{Cx, El, Tx, col, el, row, text, text_input};
+use rune_kit::{Cell, CodeEditor, Table, TableColumn};
 
-fn query_for<'a>(s: &'a Esploro, tab_id: u64) -> Option<&'a QueryView> {
-    s.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.query())
+fn query_for(s: &Esploro, tab_id: u64) -> Option<&QueryView> {
+    s.tabs
+        .iter()
+        .find(|t| t.id == tab_id)
+        .and_then(|t| t.query())
 }
 
-fn query_for_mut<'a>(s: &'a mut Esploro, tab_id: u64) -> Option<&'a mut QueryView> {
+fn query_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut QueryView> {
     s.tabs
         .iter_mut()
         .find(|t| t.id == tab_id)
         .and_then(|t| t.query_mut())
 }
 
-fn result_for<'a>(s: &'a Esploro, tab_id: u64, index: usize) -> Option<&'a QueryResultView> {
+fn result_for(s: &Esploro, tab_id: u64, index: usize) -> Option<&QueryResultView> {
     query_for(s, tab_id)?.results.get(index)
 }
 
-fn result_for_mut<'a>(
-    s: &'a mut Esploro,
-    tab_id: u64,
-    index: usize,
-) -> Option<&'a mut QueryResultView> {
+fn result_for_mut(s: &mut Esploro, tab_id: u64, index: usize) -> Option<&mut QueryResultView> {
     query_for_mut(s, tab_id)?.results.get_mut(index)
 }
 
@@ -63,24 +62,24 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .border(1.0, t.card_border)
         .focus_border(ui.accent)
         .w(180.0)
-        .on_edit(move |s: &mut Esploro| {
-            &mut query_for_mut(s, tab_id).unwrap().name_input
-        });
+        .on_edit(move |s: &mut Esploro| &mut query_for_mut(s, tab_id).unwrap().name_input);
 
     toolbar = toolbar
         .child(save_name)
         .child(
-            ghost_button(ui, format!("query-save-{tab_id}"), "Save").on_press(move |s: &mut Esploro| {
-                let name = query_for(s, tab_id)
-                    .map(|q| q.name_input.text.trim().to_string())
-                    .unwrap_or_default();
-                let name = if name.is_empty() {
-                    "Untitled query".to_string()
-                } else {
-                    name
-                };
-                s.save_query(tab_id, name);
-            }),
+            ghost_button(ui, format!("query-save-{tab_id}"), "Save").on_press(
+                move |s: &mut Esploro| {
+                    let name = query_for(s, tab_id)
+                        .map(|q| q.name_input.text.trim().to_string())
+                        .unwrap_or_default();
+                    let name = if name.is_empty() {
+                        "Untitled query".to_string()
+                    } else {
+                        name
+                    };
+                    s.save_query(tab_id, name);
+                },
+            ),
         )
         .child(
             primary_button(
@@ -118,14 +117,16 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .min_h(0.0)
         .fill(t.bg)
         .child(toolbar)
-        .child(el().w_full().border_sides([0.0, 0.0, 1.0, 0.0], t.separator).child(editor));
+        .child(
+            el().w_full()
+                .border_sides([0.0, 0.0, 1.0, 0.0], t.separator)
+                .child(editor),
+        );
 
     let status = if query.running {
         Some(("Running query…".to_string(), false))
-    } else if let Some(error) = &query.error {
-        Some((error.clone(), true))
     } else {
-        None
+        query.error.as_ref().map(|error| (error.clone(), true))
     };
     if let Some((message, is_error)) = status {
         body = body.child(
@@ -199,7 +200,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
 
         if let Some(error) = &result.error {
             results = results.child(
-                text(format!("{}", error.message))
+                text(error.message.to_string())
                     .font(type_::BODY)
                     .color(rune::oklch(0.58, 0.19, 25.0)),
             );
@@ -228,35 +229,36 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 table = table.column(column);
             }
             let table = table
-            .cell(move |s: &Esploro, row, col| {
-                let Some(index) = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok()) else {
-                    return Cell::text("");
-                };
-                let Some(result_view) = result_for(s, tab_id, index) else {
-                    return Cell::text("");
-                };
-                let value = result_view
-                    .result
-                    .rows
-                    .get(row)
-                    .and_then(|r| r.get(index));
-                match value {
-                    Some(cell) if cell.is_null() => Cell::text("NULL").mono().muted(),
-                    Some(cell) => Cell::text(cell.display()).mono(),
-                    None => Cell::text(""),
-                }
-            })
-            .zebra(true)
-            .scroll_wide(true)
-            .virtual_columns(true)
-            .selectable_cells(true)
-            .build(s, &ui.kit)
-            .w_full()
-            .h((row_count as f32 * 30.0 + 42.0).clamp(140.0, 360.0));
+                .cell(move |s: &Esploro, row, col| {
+                    let Some(col_index) =
+                        col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok())
+                    else {
+                        return Cell::text("");
+                    };
+                    let Some(result_view) = result_for(s, tab_id, index) else {
+                        return Cell::text("");
+                    };
+                    let value = result_view
+                        .result
+                        .rows
+                        .get(row)
+                        .and_then(|r| r.get(col_index));
+                    match value {
+                        Some(cell) if cell.is_null() => Cell::text("NULL").mono().muted(),
+                        Some(cell) => Cell::text(cell.display()).mono(),
+                        None => Cell::text(""),
+                    }
+                })
+                .zebra(true)
+                .scroll_wide(true)
+                .virtual_columns(true)
+                .selectable_cells(true)
+                .build(s, &ui.kit)
+                .w_full()
+                .h((row_count as f32 * 30.0 + 42.0).clamp(140.0, 360.0));
 
             results = results.child(
-                el()
-                    .key(format!("result-table-wrap-{tab_id}-{index}"))
+                el().key(format!("result-table-wrap-{tab_id}-{index}"))
                     .w_full()
                     .child(table),
             );

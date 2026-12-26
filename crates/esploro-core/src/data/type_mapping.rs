@@ -233,6 +233,31 @@ pub(super) fn mysql_value_to_str(value: &Value) -> Option<String> {
     }
 }
 
+impl CellValue {
+    pub fn display(&self) -> String {
+        match self {
+            CellValue::Null => "NULL".into(),
+            CellValue::Bool(v) => v.to_string(),
+            CellValue::Int(v) => v.to_string(),
+            CellValue::Float(v) => v.to_string(),
+            CellValue::Text(v) | CellValue::Other(v) => v.clone(),
+            CellValue::Json(v) => v.to_string(),
+            CellValue::Truncated(t) => format!("{} …", t.value),
+        }
+    }
+
+    pub fn display_opt(&self) -> Option<String> {
+        match self {
+            CellValue::Null => None,
+            other => Some(other.display()),
+        }
+    }
+
+    pub fn is_null(&self) -> bool {
+        matches!(self, CellValue::Null)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -420,30 +445,5 @@ mod tests {
             mysql_value_to_str(&Value::Time(true, 1, 2, 3, 4, 0)).as_deref(),
             Some("-26:03:04")
         );
-    }
-}
-
-impl CellValue {
-    pub fn display(&self) -> String {
-        match self {
-            CellValue::Null => "NULL".into(),
-            CellValue::Bool(v) => v.to_string(),
-            CellValue::Int(v) => v.to_string(),
-            CellValue::Float(v) => v.to_string(),
-            CellValue::Text(v) | CellValue::Other(v) => v.clone(),
-            CellValue::Json(v) => v.to_string(),
-            CellValue::Truncated(t) => format!("{} …", t.value),
-        }
-    }
-
-    pub fn display_opt(&self) -> Option<String> {
-        match self {
-            CellValue::Null => None,
-            other => Some(other.display()),
-        }
-    }
-
-    pub fn is_null(&self) -> bool {
-        matches!(self, CellValue::Null)
     }
 }

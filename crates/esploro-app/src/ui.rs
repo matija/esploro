@@ -1,9 +1,7 @@
 use crate::theme;
-use crate::{
-    Confirm, ConfirmAction, Esploro, SettingsSection, TabKind, Tab,
-};
-use rune::tok::{self, radius, type_};
-use rune::{Color, Cursor, Cx, El, Key, KeyEvent, Tx, col, el, row, text, text_input};
+use crate::{Confirm, ConfirmAction, Esploro, SettingsSection, TabKind};
+use rune::tok::{self, type_};
+use rune::{Color, Cursor, Cx, El, Tx, col, el, row, text, text_input};
 use rune_kit::Kit;
 
 pub struct Ui {
@@ -28,12 +26,25 @@ pub fn poll(_s: &mut Esploro, _now: f64, _tx: &mut Tx) -> bool {
     false
 }
 
+pub fn on_key(s: &mut Esploro, ev: &rune::KeyEvent, tx: &mut Tx) -> bool {
+    if ev.is_command('k') {
+        s.palette = Some(rune::TextEdit::default());
+        tx.instant();
+        return true;
+    }
+    if ev.key == rune::Key::Escape && s.palette.is_some() {
+        s.palette = None;
+        tx.instant();
+        return true;
+    }
+    false
+}
+
 pub fn button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
     let label = label.into();
     let key = key.into();
     let t = &ui.t;
-    el()
-        .key(key)
+    el().key(key)
         .role("button")
         .label(label.clone())
         .help(label.clone())
@@ -53,9 +64,8 @@ pub fn button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
 pub fn primary_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
     let label = label.into();
     let key = key.into();
-    let t = &ui.t;
-    el()
-        .key(key)
+    let _t = &ui.t;
+    el().key(key)
         .role("button")
         .label(label.clone())
         .help(label.clone())
@@ -76,8 +86,7 @@ pub fn ghost_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -
     let label = label.into();
     let key = key.into();
     let t = &ui.t;
-    el()
-        .key(key)
+    el().key(key)
         .role("button")
         .label(label.clone())
         .help(label.clone())
@@ -144,8 +153,7 @@ fn topbar(s: &Esploro, ui: &Ui) -> El {
 
     if s.session.is_some() {
         bar = bar.child(
-            ghost_button(ui, "top-roles", "Roles")
-                .on_press(|s: &mut Esploro| s.open_roles()),
+            ghost_button(ui, "top-roles", "Roles").on_press(|s: &mut Esploro| s.open_roles()),
         );
         bar = bar.child(
             ghost_button(ui, "top-new-query", "New Query")
@@ -156,15 +164,24 @@ fn topbar(s: &Esploro, ui: &Ui) -> El {
                 .on_press(|s: &mut Esploro| s.disconnect()),
         );
     } else if s.connecting {
-        bar = bar.child(text("Connecting…").font(type_::LABEL).color(t.text_secondary));
+        bar = bar.child(
+            text("Connecting…")
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        );
     }
     bar.child(
-        ghost_button(ui, "top-settings", if s.dark { "Light" } else { "Dark" })
-            .on_press(|s: &mut Esploro| {
-                let next = if s.dark { "tairiki-light" } else { "tairiki-dark" };
+        ghost_button(ui, "top-settings", if s.dark { "Light" } else { "Dark" }).on_press(
+            |s: &mut Esploro| {
+                let next = if s.dark {
+                    "tairiki-light"
+                } else {
+                    "tairiki-dark"
+                };
                 s.update_settings(|p| p.ui.theme = next.to_string());
                 s.dark = !s.dark;
-            }),
+            },
+        ),
     )
     .child(
         ghost_button(ui, "top-open-settings", "Settings")
@@ -217,10 +234,9 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
                 })
                 .child(text(title).font(type_::LABEL).color(t.text))
                 .child(
-                    el()
-                        .key(format!("tab-close-{id}"))
+                    el().key(format!("tab-close-{id}"))
                         .role("button")
-                        .label(format!("Close tab"))
+                        .label("Close tab".to_string())
                         .focusable(true)
                         .press_on_return()
                         .cursor(Cursor::Pointer)
@@ -286,7 +302,12 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
             .px(12.0)
             .center_y()
             .gap(6.0)
-            .child(text("Connections").font(type_::SECTION).color(t.text_secondary).grow(1.0))
+            .child(
+                text("Connections")
+                    .font(type_::SECTION)
+                    .color(t.text_secondary)
+                    .grow(1.0),
+            )
             .child(
                 ghost_button(ui, "sidebar-toggle", "‹")
                     .on_press(|s: &mut Esploro| s.sidebar = !s.sidebar),
@@ -294,15 +315,11 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
     );
 
     panel = panel.child(
-        row()
-            .w_full()
-            .px(10.0)
-            .pb(8.0)
-            .child(
-                ghost_button(ui, "new-connection", "+ New Connection")
-                    .grow(1.0)
-                    .on_press(|s: &mut Esploro| s.open_connection_form(None)),
-            ),
+        row().w_full().px(10.0).pb(8.0).child(
+            ghost_button(ui, "new-connection", "+ New Connection")
+                .grow(1.0)
+                .on_press(|s: &mut Esploro| s.open_connection_form(None)),
+        ),
     );
 
     let list = col()
@@ -337,12 +354,20 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                 esploro_core::DbDriver::Postgres => "PostgreSQL",
                 esploro_core::DbDriver::Mysql => "MySQL",
             },
-            profile.host.clone().or(profile.socket_path.clone()).unwrap_or_default(),
+            profile
+                .host
+                .clone()
+                .or(profile.socket_path.clone())
+                .unwrap_or_default(),
             profile.port
         );
         let edit_id = profile.id.clone();
         let delete_id = profile.id.clone();
-        let row_fill = if connected { ui.accent.alpha(0.14) } else { Color::TRANSPARENT };
+        let row_fill = if connected {
+            ui.accent.alpha(0.14)
+        } else {
+            Color::TRANSPARENT
+        };
         connections = connections.child(
             row()
                 .key(format!("conn-{}", profile.id))
@@ -359,12 +384,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         .grow(1.0)
                         .shrink()
                         .gap(1.0)
-                        .child(
-                            text(name)
-                                .font(type_::LABEL)
-                                .color(t.text)
-                                .truncate(),
-                        )
+                        .child(text(name).font(type_::LABEL).color(t.text).truncate())
                         .child(
                             text(meta)
                                 .font(type_::LABEL)
@@ -373,29 +393,36 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         ),
                 )
                 .child(
-                    ghost_button(ui, format!("conn-connect-{}", profile.id), if connected { "Open" } else { "Connect" })
-                        .on_press(move |s: &mut Esploro| s.connect_profile(id.clone())),
+                    ghost_button(
+                        ui,
+                        format!("conn-connect-{}", profile.id),
+                        if connected { "Open" } else { "Connect" },
+                    )
+                    .on_press(move |s: &mut Esploro| s.connect_profile(id.clone())),
                 )
                 .child(
-                    ghost_button(ui, format!("conn-edit-{}", profile.id), "Edit")
-                        .on_press(move |s: &mut Esploro| {
-                            let profile = s
-                                .connections
-                                .iter()
-                                .find(|p| p.id == edit_id)
-                                .cloned();
+                    ghost_button(ui, format!("conn-edit-{}", profile.id), "Edit").on_press(
+                        move |s: &mut Esploro| {
+                            let profile = s.connections.iter().find(|p| p.id == edit_id).cloned();
                             s.open_connection_form(profile.as_ref());
-                        }),
+                        },
+                    ),
                 )
                 .child(
-                    ghost_button(ui, format!("conn-delete-{}", profile.id), "Delete")
-                        .on_press(move |s: &mut Esploro| {
+                    ghost_button(ui, format!("conn-delete-{}", profile.id), "Delete").on_press(
+                        move |s: &mut Esploro| {
                             s.confirm = Some(Confirm {
                                 title: "Delete connection?".into(),
-                                detail: "This removes the saved connection and its Keychain password.".into(),
-                                action: ConfirmAction::DeleteConnection(delete_id.clone(), String::new()),
+                                detail:
+                                    "This removes the saved connection and its Keychain password."
+                                        .into(),
+                                action: ConfirmAction::DeleteConnection(
+                                    delete_id.clone(),
+                                    String::new(),
+                                ),
                             });
-                        }),
+                        },
+                    ),
                 ),
         );
     }
@@ -419,9 +446,14 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                 .pb(4.0)
                 .gap(4.0)
                 .center_y()
-                .child(text("Schema").font(type_::SECTION).color(t.text_secondary).grow(1.0))
                 .child(
-                    ghost_button(ui, "tree-refresh", "Refresh").on_press(move |s: &mut Esploro| {
+                    text("Schema")
+                        .font(type_::SECTION)
+                        .color(t.text_secondary)
+                        .grow(1.0),
+                )
+                .child(ghost_button(ui, "tree-refresh", "Refresh").on_press(
+                    move |s: &mut Esploro| {
                         let schemas = s.tree.schemas.clone();
                         s.tree.objects.clear();
                         s.tree.columns.clear();
@@ -432,23 +464,27 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         for schema in list {
                             s.toggle_schema(schema);
                         }
-                    }),
-                )
+                    },
+                ))
                 .child(
                     ghost_button(ui, "tree-roles", "Roles")
                         .on_press(|s: &mut Esploro| s.open_roles()),
                 ),
         );
         if let Some(err) = &s.tree.error {
-            tree = tree.child(text(err.clone()).font(type_::LABEL).color(ui.accent).px(4.0));
+            tree = tree.child(
+                text(err.clone())
+                    .font(type_::LABEL)
+                    .color(ui.accent)
+                    .px(4.0),
+            );
         }
         for schema in &s.tree.schemas {
             let schema_key = schema.clone();
             let expanded = s.tree.expanded.contains(&format!("s:{schema}"));
             let loading = s.tree.loading.contains(&format!("s:{schema}"));
             tree = tree.child(
-                el()
-                    .key(format!("tree-schema-{schema}"))
+                el().key(format!("tree-schema-{schema}"))
                     .role("button")
                     .label(format!("Schema {schema}"))
                     .focusable(true)
@@ -517,8 +553,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         let schema3 = schema.clone();
                         let tname = table.name.clone();
                         table_row = table_row.child(
-                            el()
-                                .key(format!("tree-open-{schema}-{}", table.name))
+                            el().key(format!("tree-open-{schema}-{}", table.name))
                                 .role("button")
                                 .label(format!("Open table {schema}.{}", table.name))
                                 .focusable(true)
@@ -540,24 +575,18 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                 ),
                         );
                         tree = tree.child(table_row);
-                        if cols_open {
-                            if let Some(columns) = s
-                                .tree
-                                .columns
-                                .get(&(schema.clone(), table.name.clone()))
-                            {
-                                for column in columns {
-                                    tree = tree.child(
-                                        text(format!(
-                                            "{}: {}",
-                                            column.name, column.data_type
-                                        ))
+                        if cols_open
+                            && let Some(columns) =
+                                s.tree.columns.get(&(schema.clone(), table.name.clone()))
+                        {
+                            for column in columns {
+                                tree = tree.child(
+                                    text(format!("{}: {}", column.name, column.data_type))
                                         .font(type_::LABEL)
                                         .color(t.text_secondary)
                                         .px(30.0)
                                         .py(2.0),
-                                    );
-                                }
+                                );
                             }
                         }
                     }
@@ -574,8 +603,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         let schema2 = schema.clone();
                         let name = view.clone();
                         tree = tree.child(
-                            el()
-                                .key(format!("tree-view-{schema}-{view}"))
+                            el().key(format!("tree-view-{schema}-{view}"))
                                 .role("button")
                                 .label(format!("Open view {schema}.{view}"))
                                 .focusable(true)
@@ -657,8 +685,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                 .radius(4.0)
                 .hover_fill(t.hover);
             row_el = row_el.child(
-                el()
-                    .key(format!("saved-open-{}", q.id))
+                el().key(format!("saved-open-{}", q.id))
                     .role("button")
                     .label(format!("Open saved query {name}"))
                     .focusable(true)
@@ -671,18 +698,25 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                     .on_press(move |s: &mut Esploro| {
                         s.open_query_tab(open_name.clone(), Some(&sql), Some(id.clone()));
                     })
-                    .child(text(name.clone()).font(type_::LABEL).color(t.text).truncate()),
+                    .child(
+                        text(name.clone())
+                            .font(type_::LABEL)
+                            .color(t.text)
+                            .truncate(),
+                    ),
             );
             let del_id = q.id.clone();
             row_el = row_el.child(
-                ghost_button(ui, format!("saved-del-{}", q.id), "×").on_press(move |s: &mut Esploro| {
-                    let id = del_id.clone();
-                    s.confirm = Some(Confirm {
-                        title: "Delete saved query?".into(),
-                        detail: "This removes the saved query.".into(),
-                        action: ConfirmAction::DeleteSavedQuery(id),
-                    });
-                }),
+                ghost_button(ui, format!("saved-del-{}", q.id), "×").on_press(
+                    move |s: &mut Esploro| {
+                        let id = del_id.clone();
+                        s.confirm = Some(Confirm {
+                            title: "Delete saved query?".into(),
+                            detail: "This removes the saved query.".into(),
+                            action: ConfirmAction::DeleteSavedQuery(id),
+                        });
+                    },
+                ),
             );
             saved = saved.child(row_el);
         }
@@ -749,22 +783,22 @@ fn welcome(s: &Esploro, ui: &Ui) -> El {
         }
         page = page.child(list);
     }
-    page = page.child(
-        ghost_button(ui, "welcome-settings", "Settings")
-            .on_press(|s: &mut Esploro| {
-                s.settings_section = SettingsSection::Mcp;
-                s.open_settings();
-            }),
-    );
-    el().key("welcome-wrap").w_full().grow(1.0).min_h(0.0).scroll(rune::ScrollSpec::default()).child(page)
+    page = page.child(ghost_button(ui, "welcome-settings", "Settings").on_press(
+        |s: &mut Esploro| {
+            s.settings_section = SettingsSection::Mcp;
+            s.open_settings();
+        },
+    ));
+    el().key("welcome-wrap")
+        .w_full()
+        .grow(1.0)
+        .min_h(0.0)
+        .scroll(rune::ScrollSpec::default())
+        .child(page)
 }
 
 fn overlays(s: &Esploro, ui: &Ui) -> El {
-    let mut layer = col()
-        .key("overlays")
-        .absolute(0.0, 0.0)
-        .w_full()
-        .h_full();
+    let mut layer = col().key("overlays").absolute(0.0, 0.0).w_full().h_full();
     if let Some(toast) = &s.toast {
         let fill = if toast.error {
             rune::oklch(0.55, 0.18, 25.0)
@@ -772,23 +806,30 @@ fn overlays(s: &Esploro, ui: &Ui) -> El {
             ui.t.card
         };
         let ink = if toast.error { Color::WHITE } else { ui.t.text };
+        let message = toast.message.clone();
         layer = layer.child(
-            el()
-                .key("toast")
-                .role("status")
+            col()
+                .key("toast-layer")
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
+                .padding(24.0)
+                .justify_end()
+                .items_center()
+                .hover_passes_below()
                 .child(
-                    el()
-                        .key("toast-pill")
-                        .absolute(0.0, 0.0)
-                        .center()
-                        .px(0.0)
-                        .py(0.0),
+                    row()
+                        .key("toast")
+                        .role("status")
+                        .px(14.0)
+                        .py(8.0)
+                        .radius(8.0)
+                        .fill(fill)
+                        .border(1.0, ui.t.card_border)
+                        .on_press(|s: &mut Esploro| s.toast = None)
+                        .child(text(message).font(type_::LABEL).color(ink)),
                 ),
         );
-        let _ = (fill, ink);
     }
     if s.form.is_some() {
         layer = layer.child(crate::connections_ui::form_modal(s, ui));
@@ -796,7 +837,143 @@ fn overlays(s: &Esploro, ui: &Ui) -> El {
     if s.confirm.is_some() {
         layer = layer.child(confirm_modal(s, ui));
     }
+    if s.palette.is_some() {
+        layer = layer.child(palette_modal(s, ui));
+    }
     layer
+}
+
+type Command = (&'static str, fn(&mut Esploro));
+
+const COMMANDS: [Command; 13] = [
+    ("New Connection", |s| s.open_connection_form(None)),
+    ("New Query", |s| s.open_query_tab("Query", None, None)),
+    ("Roles", |s| s.open_roles()),
+    ("Settings", |s| s.open_settings()),
+    ("Appearance", |s| {
+        s.settings_section = SettingsSection::Appearance;
+        s.open_settings();
+    }),
+    ("Editor", |s| {
+        s.settings_section = SettingsSection::Editor;
+        s.open_settings();
+    }),
+    ("Data Grid", |s| {
+        s.settings_section = SettingsSection::DataGrid;
+        s.open_settings();
+    }),
+    ("MCP", |s| {
+        s.settings_section = SettingsSection::Mcp;
+        s.open_settings();
+    }),
+    ("MCP Activity", |s| {
+        s.settings_section = SettingsSection::McpActivity;
+        s.open_settings();
+    }),
+    ("License", |s| {
+        s.settings_section = SettingsSection::License;
+        s.open_settings();
+    }),
+    ("About", |s| {
+        s.settings_section = SettingsSection::About;
+        s.open_settings();
+    }),
+    ("Toggle Theme", |s| {
+        let next = if s.dark {
+            "tairiki-light"
+        } else {
+            "tairiki-dark"
+        };
+        s.update_settings(|p| p.ui.theme = next.to_string());
+        s.dark = !s.dark;
+    }),
+    ("Disconnect", |s| s.disconnect()),
+];
+
+fn palette_modal(s: &Esploro, ui: &Ui) -> El {
+    let Some(query) = &s.palette else {
+        return el();
+    };
+    let t = &ui.t;
+    let needle = query.text.trim().to_lowercase();
+    let scrim = el()
+        .key("palette-scrim")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .fill(Color::BLACK.alpha(0.25))
+        .on_press(|s: &mut Esploro| s.palette = None);
+    let mut list = col().w_full().gap(2.0);
+    let mut shown = 0;
+    for (index, (label, run)) in COMMANDS.iter().enumerate() {
+        if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
+            continue;
+        }
+        shown += 1;
+        list = list.child(
+            el().key(format!("palette-cmd-{index}"))
+                .role("button")
+                .label(*label)
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .w_full()
+                .h(30.0)
+                .px(10.0)
+                .center_y()
+                .radius(6.0)
+                .hover_fill(t.hover)
+                .on_press(move |s: &mut Esploro, _tx: &mut Tx| {
+                    s.palette = None;
+                    run(s);
+                })
+                .child(text(*label).font(type_::BODY).color(t.text)),
+        );
+    }
+    if shown == 0 {
+        list = list.child(
+            text("No matching commands")
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .padding(8.0),
+        );
+    }
+    let card = col()
+        .key("palette-card")
+        .role("dialog")
+        .label("Command palette")
+        .w(440.0)
+        .max_h(420.0)
+        .gap(8.0)
+        .padding(12.0)
+        .radius(10.0)
+        .fill(t.card)
+        .border(1.0, t.card_border)
+        .child(
+            text_input(query, type_::BODY)
+                .key("palette-input")
+                .label("Command")
+                .placeholder("Type a command…", t.text_secondary)
+                .color(t.text)
+                .h(30.0)
+                .px(8.0)
+                .radius(6.0)
+                .fill(t.bg)
+                .border(1.0, t.card_border)
+                .focus_border(ui.accent)
+                .autofocus()
+                .on_edit(|s: &mut Esploro| s.palette.as_mut().unwrap()),
+        )
+        .child(list.scroll(rune::ScrollSpec::default()).max_h(320.0));
+    col()
+        .key("palette-layer")
+        .absolute(0.0, 0.0)
+        .w_full()
+        .h_full()
+        .items_center()
+        .pt(80.0)
+        .child(scrim)
+        .child(card)
 }
 
 fn confirm_modal(s: &Esploro, ui: &Ui) -> El {
@@ -829,7 +1006,11 @@ fn confirm_modal(s: &Esploro, ui: &Ui) -> El {
                 .fill(t.card)
                 .border(1.0, t.card_border)
                 .child(text(confirm.title.clone()).font(type_::TITLE).color(t.text))
-                .child(text(confirm.detail.clone()).font(type_::BODY).color(t.text_secondary))
+                .child(
+                    text(confirm.detail.clone())
+                        .font(type_::BODY)
+                        .color(t.text_secondary),
+                )
                 .child(
                     row()
                         .gap(8.0)
@@ -849,7 +1030,9 @@ fn confirm_modal(s: &Esploro, ui: &Ui) -> El {
 
 impl Esploro {
     pub fn run_confirm(&mut self) {
-        let Some(confirm) = self.confirm.take() else { return };
+        let Some(confirm) = self.confirm.take() else {
+            return;
+        };
         match confirm.action {
             ConfirmAction::DeleteConnection(id, _name) => {
                 let dir = self.dir.clone();
@@ -858,26 +1041,22 @@ impl Esploro {
                 self.spawn(async move {
                     let result =
                         esploro_core::connections::delete_connection(&dir, id, &core).await;
-                    let connections =
-                        esploro_core::connections::list_connections(&dir).await.ok();
-                    move |s: &mut Esploro| {
-                        match result {
-                            Ok(()) => {
-                                if let Some(connections) = connections {
-                                    s.connections = connections;
-                                }
-                                if s
-                                    .session
-                                    .as_ref()
-                                    .is_some_and(|sess| sess.connection_id == deleted_id)
-                                {
-                                    s.session = None;
-                                    s.tree = crate::TreeState::default();
-                                }
-                                s.toast("Connection deleted", false);
+                    let connections = esploro_core::connections::list_connections(&dir).await.ok();
+                    move |s: &mut Esploro| match result {
+                        Ok(()) => {
+                            if let Some(connections) = connections {
+                                s.connections = connections;
                             }
-                            Err(e) => s.toast(format!("Could not delete connection: {e}"), true),
+                            if s.session
+                                .as_ref()
+                                .is_some_and(|sess| sess.connection_id == deleted_id)
+                            {
+                                s.session = None;
+                                s.tree = crate::TreeState::default();
+                            }
+                            s.toast("Connection deleted", false);
                         }
+                        Err(e) => s.toast(format!("Could not delete connection: {e}"), true),
                     }
                 });
             }
@@ -898,9 +1077,10 @@ impl Esploro {
             ConfirmAction::DeleteSavedQuery(id) => {
                 let dir = self.dir.clone();
                 self.spawn(async move {
-                    let result =
-                        esploro_core::saved_queries::delete_saved_query(&dir, id).await;
-                    let queries = esploro_core::saved_queries::list_saved_queries(&dir).await.ok();
+                    let result = esploro_core::saved_queries::delete_saved_query(&dir, id).await;
+                    let queries = esploro_core::saved_queries::list_saved_queries(&dir)
+                        .await
+                        .ok();
                     move |s: &mut Esploro| match result {
                         Ok(()) => {
                             if let Some(queries) = queries {

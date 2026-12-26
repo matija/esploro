@@ -1,5 +1,5 @@
-use crate::ui::{ghost_button, primary_button, Ui};
-use crate::{ConnectionForm, Esploro};
+use crate::Esploro;
+use crate::ui::{Ui, ghost_button, primary_button};
 use esploro_core::{DbDriver, SslMode};
 use rune::tok::type_;
 use rune::{Color, Cursor, El, TextEdit, col, el, row, text, text_input};
@@ -17,7 +17,11 @@ fn field(
         .key(format!("field-{key}"))
         .w_full()
         .gap(4.0)
-        .child(text(label.to_string()).font(type_::LABEL).color(t.text_secondary))
+        .child(
+            text(label.to_string())
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        )
         .child(
             text_input(edit, type_::BODY)
                 .key(format!("input-{key}"))
@@ -57,9 +61,14 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
             }
         });
 
-    let name = field(ui, "conn-name", "Display name", &form.name, "Production", |s| {
-        &mut s.form.as_mut().unwrap().name
-    });
+    let name = field(
+        ui,
+        "conn-name",
+        "Display name",
+        &form.name,
+        "Production",
+        |s| &mut s.form.as_mut().unwrap().name,
+    );
     let host = field(ui, "conn-host", "Host", &form.host, "localhost", |s| {
         &mut s.form.as_mut().unwrap().host
     });
@@ -74,12 +83,22 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         "/var/run/postgresql",
         |s| &mut s.form.as_mut().unwrap().socket,
     );
-    let database = field(ui, "conn-database", "Database", &form.database, "postgres", |s| {
-        &mut s.form.as_mut().unwrap().database
-    });
-    let username = field(ui, "conn-username", "Username", &form.username, "postgres", |s| {
-        &mut s.form.as_mut().unwrap().username
-    });
+    let database = field(
+        ui,
+        "conn-database",
+        "Database",
+        &form.database,
+        "postgres",
+        |s| &mut s.form.as_mut().unwrap().database,
+    );
+    let username = field(
+        ui,
+        "conn-username",
+        "Username",
+        &form.username,
+        "postgres",
+        |s| &mut s.form.as_mut().unwrap().username,
+    );
     let password = field(
         ui,
         "conn-password",
@@ -88,17 +107,21 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         "Saved in Keychain",
         |s| &mut s.form.as_mut().unwrap().password,
     );
-    let folder = field(ui, "conn-folder", "Folder (optional)", &form.folder, "Work", |s| {
-        &mut s.form.as_mut().unwrap().folder
-    });
+    let folder = field(
+        ui,
+        "conn-folder",
+        "Folder (optional)",
+        &form.folder,
+        "Work",
+        |s| &mut s.form.as_mut().unwrap().folder,
+    );
 
     let driver_postgres = form.driver == DbDriver::Postgres;
     let driver_mysql = form.driver == DbDriver::Mysql;
     let driver_row = row()
         .gap(6.0)
         .child(
-            el()
-                .key("driver-postgres")
+            el().key("driver-postgres")
                 .role("button")
                 .label("PostgreSQL")
                 .focusable(true)
@@ -108,7 +131,11 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
                 .px(10.0)
                 .center()
                 .radius(6.0)
-                .fill(if driver_postgres { ui.accent } else { t.control_off })
+                .fill(if driver_postgres {
+                    ui.accent
+                } else {
+                    t.control_off
+                })
                 .on_press(|s: &mut Esploro| {
                     if let Some(f) = s.form.as_mut() {
                         f.driver = DbDriver::Postgres;
@@ -118,12 +145,15 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
                 .child(
                     text("PostgreSQL")
                         .font(type_::LABEL)
-                        .color(if driver_postgres { Color::WHITE } else { t.text }),
+                        .color(if driver_postgres {
+                            Color::WHITE
+                        } else {
+                            t.text
+                        }),
                 ),
         )
         .child(
-            el()
-                .key("driver-mysql")
+            el().key("driver-mysql")
                 .role("button")
                 .label("MySQL / MariaDB")
                 .focusable(true)
@@ -133,7 +163,11 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
                 .px(10.0)
                 .center()
                 .radius(6.0)
-                .fill(if driver_mysql { ui.accent } else { t.control_off })
+                .fill(if driver_mysql {
+                    ui.accent
+                } else {
+                    t.control_off
+                })
                 .on_press(|s: &mut Esploro| {
                     if let Some(f) = s.form.as_mut() {
                         f.driver = DbDriver::Mysql;
@@ -153,18 +187,20 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         SslMode::Require => "SSL: Require",
         SslMode::VerifyFull => "SSL: Verify full",
     };
-    let ssl_row = row().gap(6.0).child(
-        ghost_button(ui, "ssl-cycle", ssl_label).on_press(|s: &mut Esploro| {
-            if let Some(f) = s.form.as_mut() {
-                f.ssl_mode = match f.ssl_mode {
-                    SslMode::Prefer => SslMode::Disable,
-                    SslMode::Disable => SslMode::Require,
-                    SslMode::Require => SslMode::VerifyFull,
-                    SslMode::VerifyFull => SslMode::Prefer,
-                };
-            }
-        }),
-    );
+    let ssl_row = row()
+        .gap(6.0)
+        .child(
+            ghost_button(ui, "ssl-cycle", ssl_label).on_press(|s: &mut Esploro| {
+                if let Some(f) = s.form.as_mut() {
+                    f.ssl_mode = match f.ssl_mode {
+                        SslMode::Prefer => SslMode::Disable,
+                        SslMode::Disable => SslMode::Require,
+                        SslMode::Require => SslMode::VerifyFull,
+                        SslMode::VerifyFull => SslMode::Prefer,
+                    };
+                }
+            }),
+        );
 
     let mut body = col()
         .key("conn-form-body")

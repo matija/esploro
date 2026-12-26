@@ -1,4 +1,4 @@
-use crate::ui::{ghost_button, primary_button, Ui};
+use crate::ui::{Ui, ghost_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, SettingsSection};
 use esploro_core::license::LicenseTier;
 use esploro_core::mcp::activity::ActivityStatus;
@@ -28,8 +28,7 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
     for (section, label) in SECTIONS {
         let active = s.settings_section == section;
         nav = nav.child(
-            el()
-                .key(format!("settings-nav-{label}"))
+            el().key(format!("settings-nav-{label}"))
                 .role("button")
                 .label(label)
                 .focusable(true)
@@ -41,14 +40,18 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
                 .px(10.0)
                 .center_y()
                 .radius(6.0)
-                .fill(if active { ui.accent.alpha(0.15) } else { Color::TRANSPARENT })
+                .fill(if active {
+                    ui.accent.alpha(0.15)
+                } else {
+                    Color::TRANSPARENT
+                })
                 .hover_fill(t.hover)
                 .on_press(move |s: &mut Esploro| s.settings_section = section)
-                .child(
-                    text(label)
-                        .font(type_::LABEL)
-                        .color(if active { t.text } else { t.text_secondary }),
-                ),
+                .child(text(label).font(type_::LABEL).color(if active {
+                    t.text
+                } else {
+                    t.text_secondary
+                })),
         );
     }
 
@@ -71,19 +74,15 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
         SettingsSection::About => about(s, ui, main),
     };
 
-    col()
-        .key("settings-view")
-        .w_full()
-        .h_full()
-        .child(
-            row()
-                .key("settings-split")
-                .w_full()
-                .grow(1.0)
-                .min_h(0.0)
-                .child(nav)
-                .child(main),
-        )
+    col().key("settings-view").w_full().h_full().child(
+        row()
+            .key("settings-split")
+            .w_full()
+            .grow(1.0)
+            .min_h(0.0)
+            .child(nav)
+            .child(main),
+    )
 }
 
 fn heading(ui: &Ui, label: &str) -> El {
@@ -95,8 +94,7 @@ fn heading(ui: &Ui, label: &str) -> El {
 
 fn toggle(ui: &Ui, key: impl Into<String>, label: &str, on: bool) -> El {
     let t = &ui.t;
-    el()
-        .key(key.into())
+    el().key(key.into())
         .role("switch")
         .label(label.to_string())
         .checked(on)
@@ -117,16 +115,17 @@ fn toggle(ui: &Ui, key: impl Into<String>, label: &str, on: bool) -> El {
 
 fn appearance(s: &Esploro, ui: &Ui, mut main: El) -> El {
     main = main.child(heading(ui, "Appearance"));
-    main = main.child(
-        text("Theme").font(type_::LABEL).color(ui.t.text_secondary),
-    );
+    main = main.child(text("Theme").font(type_::LABEL).color(ui.t.text_secondary));
     let theme = s.prefs.ui.theme.clone();
     let mut choices = row().gap(8.0);
-    for (label, value) in [("Light", "tairiki-light"), ("Dark", "tairiki-dark"), ("System", "system")] {
+    for (label, value) in [
+        ("Light", "tairiki-light"),
+        ("Dark", "tairiki-dark"),
+        ("System", "system"),
+    ] {
         let active = theme == value;
         choices = choices.child(
-            el()
-                .key(format!("theme-{value}"))
+            el().key(format!("theme-{value}"))
                 .role("radio")
                 .label(label)
                 .checked(active)
@@ -142,11 +141,11 @@ fn appearance(s: &Esploro, ui: &Ui, mut main: El) -> El {
                     s.update_settings(|p| p.ui.theme = value.to_string());
                     s.dark = value == "tairiki-dark";
                 })
-                .child(
-                    text(label)
-                        .font(type_::LABEL)
-                        .color(if active { Color::WHITE } else { ui.t.text }),
-                ),
+                .child(text(label).font(type_::LABEL).color(if active {
+                    Color::WHITE
+                } else {
+                    ui.t.text
+                })),
         );
     }
     main.child(choices)
@@ -166,7 +165,9 @@ fn editor(s: &Esploro, ui: &Ui, mut main: El) -> El {
             )
             .child(
                 ghost_button(ui, "editor-tab-dec", "−").on_press(|s: &mut Esploro| {
-                    s.update_settings(|p| p.editor.tab_size = p.editor.tab_size.saturating_sub(1).max(1));
+                    s.update_settings(|p| {
+                        p.editor.tab_size = p.editor.tab_size.saturating_sub(1).max(1)
+                    });
                 }),
             )
             .child(
@@ -198,7 +199,9 @@ fn data_grid(s: &Esploro, ui: &Ui, mut main: El) -> El {
             )
             .child(
                 ghost_button(ui, "grid-page-dec", "−").on_press(|s: &mut Esploro| {
-                    s.update_settings(|p| p.grid.page_size = p.grid.page_size.saturating_sub(50).max(50));
+                    s.update_settings(|p| {
+                        p.grid.page_size = p.grid.page_size.saturating_sub(50).max(50)
+                    });
                 }),
             )
             .child(
@@ -209,10 +212,12 @@ fn data_grid(s: &Esploro, ui: &Ui, mut main: El) -> El {
     );
     let show_count = s.prefs.grid.show_total_count;
     main.child(
-        toggle(ui, "grid-total-count", "Show total count", show_count).on_press(|s: &mut Esploro| {
-            let next = !s.prefs.grid.show_total_count;
-            s.update_settings(|p| p.grid.show_total_count = next);
-        }),
+        toggle(ui, "grid-total-count", "Show total count", show_count).on_press(
+            |s: &mut Esploro| {
+                let next = !s.prefs.grid.show_total_count;
+                s.update_settings(|p| p.grid.show_total_count = next);
+            },
+        ),
     )
 }
 
@@ -231,9 +236,17 @@ fn mcp(s: &Esploro, ui: &Ui, mut main: El) -> El {
         McpStatus::Starting => ("Starting…".to_string(), t.text_secondary),
         McpStatus::Running => ("Listener running".to_string(), ui.accent),
         McpStatus::Stopped => ("Listener stopped".to_string(), t.text_secondary),
-        McpStatus::Error { message } => (format!("Listener error: {message}"), rune::oklch(0.58, 0.19, 25.0)),
+        McpStatus::Error { message } => (
+            format!("Listener error: {message}"),
+            rune::oklch(0.58, 0.19, 25.0),
+        ),
     };
-    main = main.child(text(status_text).font(type_::LABEL).color(status_color).wrap());
+    main = main.child(
+        text(status_text)
+            .font(type_::LABEL)
+            .color(status_color)
+            .wrap(),
+    );
 
     let enabled = policy.enabled;
     main = main.child(
@@ -263,11 +276,7 @@ fn mcp(s: &Esploro, ui: &Ui, mut main: El) -> El {
             ),
     );
 
-    main = main.child(
-        text("Granted connections")
-            .font(type_::TITLE)
-            .color(t.text),
-    );
+    main = main.child(text("Granted connections").font(type_::TITLE).color(t.text));
     if s.connections.is_empty() {
         main = main.child(
             text("Save a connection first. Grants appear here once a profile exists.")
@@ -284,8 +293,7 @@ fn mcp(s: &Esploro, ui: &Ui, mut main: El) -> El {
                 .gap(8.0)
                 .center_y()
                 .child(
-                    el()
-                        .key(format!("mcp-grant-toggle-{}", profile.id))
+                    el().key(format!("mcp-grant-toggle-{}", profile.id))
                         .role("checkbox")
                         .label(profile.display_name.clone())
                         .checked(granted)
@@ -378,7 +386,7 @@ fn mcp(s: &Esploro, ui: &Ui, mut main: El) -> El {
         .wrap(),
     );
 
-    if let Some(exe) = esploro_core::mcp::lifecycle::executable_path().ok() {
+    if let Ok(exe) = esploro_core::mcp::lifecycle::executable_path() {
         main = main.child(
             text(format!("Executable: {exe}"))
                 .font(type_::LABEL)
@@ -467,15 +475,14 @@ fn mcp_activity(s: &Esploro, ui: &Ui, mut main: El) -> El {
                 row()
                     .gap(8.0)
                     .center_y()
-                    .child(
-                        text(status_label)
-                            .font(type_::LABEL)
-                            .color(status_color),
-                    )
+                    .child(text(status_label).font(type_::LABEL).color(status_color))
                     .child(
                         text(format!(
                             "{}{}{}",
-                            attempt.profile_label.clone().unwrap_or_else(|| attempt.profile_id.clone()),
+                            attempt
+                                .profile_label
+                                .clone()
+                                .unwrap_or_else(|| attempt.profile_id.clone()),
                             duration,
                             rows
                         ))
@@ -489,7 +496,12 @@ fn mcp_activity(s: &Esploro, ui: &Ui, mut main: El) -> El {
                             .color(t.text_secondary),
                     ),
             )
-            .child(text(attempt.sql.clone()).font(type_::MONO_CAPTION).color(t.text).wrap());
+            .child(
+                text(attempt.sql.clone())
+                    .font(type_::MONO_CAPTION)
+                    .color(t.text)
+                    .wrap(),
+            );
         if let Some(error) = &attempt.error {
             card = card.child(
                 text(format!("{}: {}", error.kind, error.message))
@@ -593,9 +605,11 @@ fn license(s: &Esploro, ui: &Ui, mut main: El) -> El {
                     .on_press(|s: &mut Esploro| s.deactivate_license()),
             )
             .child(
-                ghost_button(ui, "license-portal", "Customer portal").on_press(|_s: &mut Esploro| {
-                    let _ = esploro_core::license::open_customer_portal();
-                }),
+                ghost_button(ui, "license-portal", "Customer portal").on_press(
+                    |_s: &mut Esploro| {
+                        let _ = esploro_core::license::open_customer_portal();
+                    },
+                ),
             ),
     );
     main
@@ -611,13 +625,10 @@ fn about(s: &Esploro, ui: &Ui, mut main: El) -> El {
                 .color(t.text),
         )
         .child(
-            text(format!(
-                "App data: {}",
-                s.dir.display()
-            ))
-            .font(type_::LABEL)
-            .color(t.text_secondary)
-            .wrap(),
+            text(format!("App data: {}", s.dir.display()))
+                .font(type_::LABEL)
+                .color(t.text_secondary)
+                .wrap(),
         )
         .child(
             row()
@@ -631,9 +642,8 @@ fn about(s: &Esploro, ui: &Ui, mut main: El) -> El {
                 )
                 .child(
                     ghost_button(ui, "about-pricing", "Pricing").on_press(|_s: &mut Esploro| {
-                        let _ = esploro_core::license::open_url(
-                            "https://esploro.app/pricing".into(),
-                        );
+                        let _ =
+                            esploro_core::license::open_url("https://esploro.app/pricing".into());
                     }),
                 )
                 .child(

@@ -1,14 +1,17 @@
-use crate::ui::{ghost_button, primary_button, Ui};
+use crate::ui::{Ui, ghost_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, RolesView};
 use esploro_core::DbDriver;
 use rune::tok::type_;
-use rune::{Color, Cursor, Cx, El, Tx, col, el, row, text, text_input};
+use rune::{Color, Cursor, Cx, El, col, el, row, text, text_input};
 
-fn roles_for<'a>(s: &'a Esploro, tab_id: u64) -> Option<&'a RolesView> {
-    s.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.roles())
+fn roles_for(s: &Esploro, tab_id: u64) -> Option<&RolesView> {
+    s.tabs
+        .iter()
+        .find(|t| t.id == tab_id)
+        .and_then(|t| t.roles())
 }
 
-fn roles_for_mut<'a>(s: &'a mut Esploro, tab_id: u64) -> Option<&'a mut RolesView> {
+fn roles_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut RolesView> {
     s.tabs
         .iter_mut()
         .find(|t| t.id == tab_id)
@@ -26,7 +29,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .as_ref()
         .is_some_and(|session| matches!(session.driver, DbDriver::Postgres));
 
-    let mut toolbar = row()
+    let toolbar = row()
         .key(format!("roles-toolbar-{tab_id}"))
         .w_full()
         .h(40.0)
@@ -100,9 +103,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .border(1.0, t.card_border)
             .focus_border(ui.accent)
             .w(200.0)
-            .on_edit(move |s: &mut Esploro| {
-                &mut roles_for_mut(s, tab_id).unwrap().new_password
-            });
+            .on_edit(move |s: &mut Esploro| &mut roles_for_mut(s, tab_id).unwrap().new_password);
         let login_on = view.new_login;
         let login_btn = el()
             .key(format!("role-new-login-{tab_id}"))
@@ -166,7 +167,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .border_sides([0.0, 1.0, 0.0, 0.0], t.separator);
 
     if view.loading {
-        list = list.child(text("Loading roles…").font(type_::LABEL).color(t.text_secondary));
+        list = list.child(
+            text("Loading roles…")
+                .font(type_::LABEL)
+                .color(t.text_secondary),
+        );
     }
     for role in &view.roles {
         let name = role.name.clone();
@@ -193,7 +198,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .gap(6.0)
                 .center_y()
                 .radius(6.0)
-                .fill(if selected { ui.accent.alpha(0.16) } else { Color::TRANSPARENT })
+                .fill(if selected {
+                    ui.accent.alpha(0.16)
+                } else {
+                    Color::TRANSPARENT
+                })
                 .hover_fill(t.hover)
                 .on_press(move |s: &mut Esploro| s.select_role(tab_id, name.clone()))
                 .child(
@@ -203,11 +212,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .grow(1.0)
                         .truncate(),
                 )
-                .child(
-                    text(meta)
-                        .font(type_::LABEL)
-                        .color(t.text_secondary),
-                ),
+                .child(text(meta).font(type_::LABEL).color(t.text_secondary)),
         );
     }
 
@@ -358,9 +363,5 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
 }
 
 fn yes_no(v: bool) -> &'static str {
-    if v {
-        "yes"
-    } else {
-        "no"
-    }
+    if v { "yes" } else { "no" }
 }

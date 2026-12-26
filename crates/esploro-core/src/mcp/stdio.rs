@@ -34,7 +34,8 @@ const QUEUE_SIZE: usize = 8;
 
 pub fn run() -> Result<(), &'static str> {
     let _ = account_home();
-    let directory = crate::app_data_dir().map_err(|_| "Cannot find Esploro's application data directory")?;
+    let directory =
+        crate::app_data_dir().map_err(|_| "Cannot find Esploro's application data directory")?;
     run_with_stdio(directory, Arc::new(headless_password))
 }
 

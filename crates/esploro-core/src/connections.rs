@@ -388,11 +388,7 @@ pub async fn test_connection(input: ConnectionInput, password: String) -> Result
     }
     Ok(start.elapsed().as_millis() as u64)
 }
-pub async fn connect(
-    directory: &Path,
-    id: String,
-    state: &AppState,
-) -> Result<String, AppError> {
+pub async fn connect(directory: &Path, id: String, state: &AppState) -> Result<String, AppError> {
     let profiles = load_profiles(directory).await?;
     let profile = profiles
         .iter()

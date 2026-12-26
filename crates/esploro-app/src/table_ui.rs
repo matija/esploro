@@ -1,20 +1,20 @@
 use std::borrow::Cow;
 
-use crate::ui::{ghost_button, primary_button, Ui};
-use crate::{Confirm, ConfirmAction, Esploro, SettingsSection, TableView};
+use crate::ui::{Ui, ghost_button};
+use crate::{Confirm, ConfirmAction, Esploro, TableView};
 use esploro_core::data::SortDirection;
-use esploro_core::DbDriver;
 use rune::tok::type_;
-use rune::{Align, Color, Cursor, Cx, El, Tx, col, el, row, text, text_input};
-use rune_kit::{
-    CellCoord, EditableGrid, GridColumn, GridCommitKind, SortDir,
-};
+use rune::{Align, Cx, El, Tx, col, el, row, text, text_input};
+use rune_kit::{CellCoord, EditableGrid, GridColumn, SortDir};
 
-fn table_for<'a>(s: &'a Esploro, tab_id: u64) -> Option<&'a TableView> {
-    s.tabs.iter().find(|t| t.id == tab_id).and_then(|t| t.table())
+fn table_for(s: &Esploro, tab_id: u64) -> Option<&TableView> {
+    s.tabs
+        .iter()
+        .find(|t| t.id == tab_id)
+        .and_then(|t| t.table())
 }
 
-fn table_for_mut<'a>(s: &'a mut Esploro, tab_id: u64) -> Option<&'a mut TableView> {
+fn table_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut TableView> {
     s.tabs
         .iter_mut()
         .find(|t| t.id == tab_id)
@@ -55,9 +55,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .border(1.0, t.card_border)
         .focus_border(ui.accent)
         .w(260.0)
-        .on_edit(move |s: &mut Esploro| {
-            &mut table_for_mut(s, tab_id).unwrap().where_input
-        })
+        .on_edit(move |s: &mut Esploro| &mut table_for_mut(s, tab_id).unwrap().where_input)
         .on_submit(move |s: &mut Esploro, _tx: &mut Tx| s.apply_table_where(tab_id));
 
     toolbar = toolbar
@@ -73,7 +71,12 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
     }
 
     if let Some(data) = &view.data {
-        let mut info = format!("Page {} · {} rows · {} ms", view.page + 1, data.rows.len(), data.execution_ms);
+        let mut info = format!(
+            "Page {} · {} rows · {} ms",
+            view.page + 1,
+            data.rows.len(),
+            data.execution_ms
+        );
         if let Some(count) = &view.count {
             info = format!(
                 "Total {}{} · {}",
@@ -87,8 +90,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
 
     if let Some(row_index) = view.selected_row {
         toolbar = toolbar.child(
-            ghost_button(ui, format!("table-delete-row-{tab_id}"), "Delete Row")
-                .on_press(move |s: &mut Esploro| {
+            ghost_button(ui, format!("table-delete-row-{tab_id}"), "Delete Row").on_press(
+                move |s: &mut Esploro| {
                     s.confirm = Some(Confirm {
                         title: "Delete row?".into(),
                         detail: "This deletes the selected row from the table.".into(),
@@ -99,20 +102,19 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                             row: row_index,
                         },
                     });
-                }),
+                },
+            ),
         );
     }
 
     toolbar = toolbar
         .child(
-            ghost_button(ui, format!("table-prev-{tab_id}"), "Prev").on_press(move |s: &mut Esploro| {
-                s.set_table_page(tab_id, false)
-            }),
+            ghost_button(ui, format!("table-prev-{tab_id}"), "Prev")
+                .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, false)),
         )
         .child(
-            ghost_button(ui, format!("table-next-{tab_id}"), "Next").on_press(move |s: &mut Esploro| {
-                s.set_table_page(tab_id, true)
-            }),
+            ghost_button(ui, format!("table-next-{tab_id}"), "Next")
+                .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, true)),
         )
         .child(
             ghost_button(ui, format!("table-refresh-{tab_id}"), "Refresh")
@@ -186,7 +188,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 let Some(data) = &view.data else {
                     return String::new();
                 };
-                let Some(index) = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok()) else {
+                let Some(index) = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok())
+                else {
                     return String::new();
                 };
                 data.rows
@@ -203,24 +206,26 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                     view.selected_row = Some(coord.row);
                 }
             })
-            .on_sort(move |s: &mut Esploro, col, dir: Option<SortDir>, _tx: &mut Tx| {
-                let name = {
-                    let Some(view) = table_for(s, tab_id) else {
-                        return;
+            .on_sort(
+                move |s: &mut Esploro, col, dir: Option<SortDir>, _tx: &mut Tx| {
+                    let name = {
+                        let Some(view) = table_for(s, tab_id) else {
+                            return;
+                        };
+                        let Some(data) = &view.data else { return };
+                        let index = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok());
+                        match index.and_then(|i| data.columns.get(i)) {
+                            Some(column) => column.name.clone(),
+                            None => return,
+                        }
                     };
-                    let Some(data) = &view.data else { return };
-                    let index = col.strip_prefix('c').and_then(|v| v.parse::<usize>().ok());
-                    match index.and_then(|i| data.columns.get(i)) {
-                        Some(column) => column.name.clone(),
-                        None => return,
-                    }
-                };
-                let direction = match dir {
-                    Some(SortDir::Descending) => SortDirection::Desc,
-                    _ => SortDirection::Asc,
-                };
-                s.set_table_sort(tab_id, &name, direction);
-            })
+                    let direction = match dir {
+                        Some(SortDir::Descending) => SortDirection::Desc,
+                        _ => SortDirection::Asc,
+                    };
+                    s.set_table_sort(tab_id, &name, direction);
+                },
+            )
             .zebra(true)
             .page_rows(10)
             .build(s, &ui.kit);
@@ -234,11 +239,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .child(
                     col()
                         .key(format!("table-width-{tab_id}"))
-                        .w(total_width.max(240.0))
+                        .w((total_width + 16.0).max(256.0))
                         .h_full()
                         .min_h(0.0)
                         .padding(8.0)
-                        .child(grid),
+                        .child(grid.h_full().grow(1.0).min_h(0.0)),
                 );
             body = body.child(hscroll);
 
@@ -253,7 +258,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .child(
                     text(format!(
                         "{} · {} columns · double-click a cell to edit",
-                        if view.page == 0 { "First page" } else { "Paged" },
+                        if view.page == 0 {
+                            "First page"
+                        } else {
+                            "Paged"
+                        },
                         data.columns.len()
                     ))
                     .font(type_::LABEL)

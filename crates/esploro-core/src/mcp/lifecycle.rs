@@ -1,5 +1,7 @@
-use super::{McpListener, ENDPOINT, activity::ActivityStore, policy::PolicyStore, tools::PasswordLookup};
-use crate::{Sessions, AppError};
+use super::{
+    activity::ActivityStore, policy::PolicyStore, tools::PasswordLookup, McpListener, ENDPOINT,
+};
+use crate::{AppError, Sessions};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -42,8 +44,14 @@ pub struct McpLifecycle<L = McpListener> {
 
 enum ListenerState<L> {
     Starting,
-    Running { token: String, listener: L },
-    Error { message: String, token: Option<String> },
+    Running {
+        token: String,
+        listener: L,
+    },
+    Error {
+        message: String,
+        token: Option<String>,
+    },
     Stopped,
 }
 
@@ -227,9 +235,7 @@ impl McpLifecycle {
                 tokio::task::spawn_blocking(super::token::replace)
                     .await
                     .map_err(|_| "MCP token replacement task failed".to_string())?
-                    .map_err(|_| {
-                        "Cannot replace MCP token in Keychain; MCP is stopped".to_string()
-                    })
+                    .map_err(|_| "Cannot replace MCP token in Keychain; MCP is stopped".to_string())
             })
             .await?;
         if self.prepare(host.policy.get().enabled).await {

@@ -10,7 +10,9 @@ mod dodo;
 mod ui_preferences;
 
 pub use self::dodo::revalidate_license_background;
-pub use self::ui_preferences::{UiPreferenceEditor, UiPreferenceUi, UiPreferences, default_ui_preferences};
+pub use self::ui_preferences::{
+    default_ui_preferences, UiPreferenceEditor, UiPreferenceUi, UiPreferences,
+};
 
 use self::ui_preferences::{normalize_ui_preferences, preferences_from_json};
 
@@ -240,7 +242,9 @@ pub async fn get_license_status(
     directory: &Path,
     state: &AppState,
 ) -> Result<LicenseStatus, AppError> {
-    tokio::fs::remove_file(directory.join("license.key")).await.ok();
+    tokio::fs::remove_file(directory.join("license.key"))
+        .await
+        .ok();
     let dismissed = *state.banner_dismissed.lock().await;
     Ok(compute_status(directory, dismissed).await)
 }

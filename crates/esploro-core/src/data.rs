@@ -271,7 +271,7 @@ pub async fn query_table_data(
     validate_identifier(&request.table)?;
 
     with_pool(
-        &state,
+        state,
         &session_id,
         |pool| query_table_pg(pool, request.clone()),
         |pool| query_table_mysql(pool, request.clone()),
@@ -287,7 +287,7 @@ pub async fn query_table_count(
     validate_identifier(&request.table)?;
 
     with_pool(
-        &state,
+        state,
         &session_id,
         |pool| count_table_pg(pool, request.clone()),
         |pool| count_table_mysql(pool, request.clone()),
@@ -305,7 +305,7 @@ pub async fn update_rows(
     validate_identifier(&request.table)?;
 
     with_pool(
-        &state,
+        state,
         &session_id,
         |pool| update_rows_pg(pool, request.clone()),
         |pool| update_rows_mysql(pool, request.clone()),
@@ -322,7 +322,7 @@ pub async fn preview_update_rows_sql(
     validate_identifier(&request.schema)?;
     validate_identifier(&request.table)?;
 
-    match lock_pool(&state, &session_id).await? {
+    match lock_pool(state, &session_id).await? {
         PoolHandle::Pg(pool) => preview_update_rows_sql_pg(pool, request).await,
         PoolHandle::Mysql(pool) => preview_update_rows_sql_mysql(pool, request).await,
     }
@@ -338,7 +338,7 @@ pub async fn delete_rows(
     validate_identifier(&request.table)?;
 
     with_pool(
-        &state,
+        state,
         &session_id,
         |pool| delete_rows_pg(pool, request.clone()),
         |pool| delete_rows_mysql(pool, request.clone()),
@@ -355,7 +355,7 @@ pub async fn preview_delete_rows_sql(
     validate_identifier(&request.schema)?;
     validate_identifier(&request.table)?;
 
-    match lock_pool(&state, &session_id).await? {
+    match lock_pool(state, &session_id).await? {
         PoolHandle::Pg(pool) => preview_delete_rows_sql_pg(pool, request).await,
         PoolHandle::Mysql(_) => Ok(row_mutations::build_mysql_delete_preview_sql(
             &request.schema,
@@ -375,7 +375,7 @@ pub async fn insert_rows(
     validate_identifier(&request.table)?;
 
     with_pool(
-        &state,
+        state,
         &session_id,
         |pool| insert_rows_pg(pool, request.clone()),
         |pool| insert_rows_mysql(pool, request.clone()),
@@ -392,7 +392,7 @@ pub async fn preview_insert_rows_sql(
     validate_identifier(&request.schema)?;
     validate_identifier(&request.table)?;
 
-    match lock_pool(&state, &session_id).await? {
+    match lock_pool(state, &session_id).await? {
         PoolHandle::Pg(pool) => preview_insert_rows_sql_pg(pool, request).await,
         PoolHandle::Mysql(pool) => preview_insert_rows_sql_mysql(pool, request).await,
     }
@@ -423,7 +423,7 @@ pub async fn execute_sql(
     state: &AppState,
 ) -> Result<Vec<QueryResult>, AppError> {
     let results = with_pool(
-        &state,
+        state,
         &session_id,
         |pool| execute_sql_pg(pool, sql.clone()),
         |pool| execute_sql_mysql(pool, sql.clone()),
