@@ -1117,6 +1117,37 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
     panel = panel
         .child(sidebar_search(s, ui))
         .child(scroll.scroll_bar(&ui.kit));
+    if let Some(version) = &s.updates.available {
+        let label = if s.updates.installing {
+            "Updating…".to_string()
+        } else {
+            format!("Update to {version}")
+        };
+        panel = panel.child(
+            row()
+                .key("update")
+                .role("button")
+                .label(label.clone())
+                .help(label.clone())
+                .focusable(true)
+                .press_on_return()
+                .cursor(Cursor::Pointer)
+                .mx(10.0)
+                .mb(10.0)
+                .h(32.0)
+                .px(10.0)
+                .gap(7.0)
+                .center_y()
+                .radius(8.0)
+                .fill(p.accent.alpha(0.10))
+                .hover_fill(p.accent.alpha(0.16))
+                .press_fill(p.accent.alpha(0.22))
+                .press_scale(0.99)
+                .on_press(|s: &mut Esploro| s.updates.install())
+                .child(icon_el(Icon::Download, 14.0, p.accent))
+                .child(text(label).font(theme::label()).color(p.accent)),
+        );
+    }
     panel
 }
 

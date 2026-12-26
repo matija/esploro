@@ -78,14 +78,35 @@ if ! security find-identity -v -p codesigning | grep -Fq "$APPLE_SIGNING_IDENTIT
   exit 1
 fi
 
+TAURI_KEY_PATH="${TAURI_SIGNING_PRIVATE_KEY_PATH:-$HOME/.tauri/esploro.key}"
+[[ -f "$TAURI_KEY_PATH" ]] || {
+  err "Tauri signing key not found: $TAURI_KEY_PATH"
+  info "Set TAURI_SIGNING_PRIVATE_KEY_PATH or keep the key at ~/.tauri/esploro.key."
+  exit 1
+}
+
 export APPLE_SIGNING_IDENTITY APPLE_API_KEY APPLE_API_KEY_PATH APPLE_API_ISSUER
+export TAURI_KEY_PATH
 
 RELEASE_VERSION=$(node -e 'process.stdout.write(require("./package.json").version)')
+CRATE_VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' crates/esploro-app/Cargo.toml | head -1)
+[[ "$CRATE_VERSION" == "$RELEASE_VERSION" ]] || {
+  err "version mismatch: package.json has $RELEASE_VERSION, esploro-app has $CRATE_VERSION. Run build/bump.sh."
+  exit 1
+}
 RELEASE_TAG="${RELEASE_TAG:-$RELEASE_VERSION}"
 GH_REPO="${GH_REPO:-matija/esploro}"
 export RELEASE_VERSION RELEASE_TAG GH_REPO
 
 ok "Environment validated ${_c_dim}(repo ${GH_REPO}, tag ${RELEASE_TAG})${_c_reset}"
+
+sign_tauri_asset() {
+  local asset="$1"
+  rm -f "$asset.sig"
+  TAURI_SIGNING_PRIVATE_KEY_PASSWORD="${TAURI_SIGNING_PRIVATE_KEY_PASSWORD:-}" \
+    npx --yes @tauri-apps/cli@2.10.1 signer sign "$asset" -f "$TAURI_KEY_PATH" >/dev/null
+  [[ -f "$asset.sig" ]] || { err "Tauri signature not created for $asset"; exit 1; }
+}
 
 notarize_dmg() {
   local dmg="$1"

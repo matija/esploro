@@ -19,6 +19,7 @@ For asynchronous work, identify the owner before starting. Check what happens if
 | Tab lifetime | `lib.rs`, `ui.rs` | Tab IDs and active index | Add or focus, switch, close, close others, select a survivor; closing the last tab opens Welcome. Hidden tabs retain their document and results. |
 | Overlays | `ui.rs` | Form, confirm, toast, context menu | A modal or yes/no dialog blocks background input until resolved. Toasts dismiss on press. Context menus resolve a pick or dismiss. |
 | Notices | `lib.rs`, `ui.rs` | Toast message and error flag | Success and error notices replace each other and can be dismissed. |
+| Self-update | `update.rs`, `lib.rs`, `ui.rs` | Available version, installing flag, checking flag | Check GitHub latest release once a day or manually; silent unless a version is found. Install downloads the arch zip, verifies codesign and version, swaps the app bundle, then relaunches. Failed swaps restore the old bundle and show an error. |
 
 ## Profiles, Sessions, and schema
 

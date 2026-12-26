@@ -66,7 +66,7 @@ esploro/
 - `theme.rs` maps the Tairiki light/dark tokens onto a Rune palette and `rune-kit` `Kit`, including a SQL syntax theme. `icons.rs` draws vector icons.
 - The shell uses a 44px top bar under a transparent macOS title bar with traffic lights centered in the sidebar header, a 260px sidebar, tab strip, 22px status bar, and sidebar/content two-layer surfaces.
 - macOS uses system sans and mono families (`system-ui`, `ui-monospace`), half-point hairlines on Retina, and system appearance when the theme is set to System.
-- Native patterns include right-click context menus, native warning dialogs for destructive confirms, native scroll bars, a live sidebar search field, a SQL-highlighted WHERE bar with column/operator completion and normalization, a Spotlight-style command palette with keyboard navigation, and grouped settings cards with native switches, steppers, and segmented controls.
+- Native patterns include right-click context menus, native warning dialogs for destructive confirms, native scroll bars, a live sidebar search field, a SQL-highlighted WHERE bar with column/operator completion and normalization, a Spotlight-style command palette with keyboard navigation, grouped settings cards with native switches, steppers, and segmented controls, and a self-updater that verifies Developer ID signatures before swapping the app bundle.
 - The built-in **Atelier Demo** database (`atelier_demo`) has schemas `shop` and `public` with mock tables, a view, sequence, function, and roles so the app is usable without a database.
 
 ## Request lifecycle

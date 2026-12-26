@@ -684,3 +684,18 @@ fn command_palette_keyboard_selects_and_runs() {
     assert!(rt.state.palette.is_none());
     assert_eq!(rt.state.tabs[rt.state.active].title, "Query");
 }
+
+#[test]
+fn available_update_shows_sidebar_and_about_controls() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        s.updates.available = Some("9.9.9".into());
+        s.settings_section = SettingsSection::About;
+        s.open_settings();
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    assert!(rt.find("about-check-updates").is_some());
+    let label = rt.find("update").map(|_| ());
+    assert!(label.is_some());
+}

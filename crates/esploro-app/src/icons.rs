@@ -21,6 +21,7 @@ pub enum Icon {
     User,
     Refresh,
     Play,
+    Download,
     Plug,
     Pencil,
     Trash,
@@ -66,6 +67,7 @@ fn path(icon: Icon) -> &'static str {
         }
         Icon::Refresh => "M13 8a5 5 0 1 1-1.46-3.54 M13 3v2.5h-2.5",
         Icon::Play => "M5 3l8 5-8 5z",
+        Icon::Download => "M8 2v8 M5 7l3 3 3-3 M3 13h10",
         Icon::Plug => "M6 2v4 M10 2v4 M4 6h8v2a4 4 0 0 1-8 0z M8 12v3",
         Icon::Pencil => "M3 13l1-3 7-7 2 2-7 7z",
         Icon::Trash => "M3 5h10 M6 5V3h4v3 M5 5l1 8h4l1-8",

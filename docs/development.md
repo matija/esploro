@@ -40,6 +40,14 @@ Headless tests live in `crates/esploro-app/src/headless_tests.rs`. Run one with 
 
 `build/mac-app.sh` builds `dist/Esploro.app` from the Rune binary. It ad-hoc signs unless `SIGN_IDENTITY` names a Developer ID certificate. Set `NOTARIZE=1` with `APPLE_API_KEY_PATH`, `APPLE_API_KEY`, and `APPLE_API_ISSUER` to notarize the zip beside the bundle. `build/bump.sh` updates every version source, and `build/release-all.sh` builds, notarizes, and publishes both architectures.
 
+Each release publishes:
+
+- `Esploro_<version>_aarch64.dmg` and `Esploro_<version>_x64.dmg` for manual downloads.
+- `Esploro-arm64.zip` and `Esploro-x64.zip` for the Rune app updater.
+- `Esploro.app.tar.gz` / `Esploro-x86_64.app.tar.gz` plus a Tauri-format `latest.json` signed with the existing Tauri minisign key at `~/.tauri/esploro.key` (override with `TAURI_SIGNING_PRIVATE_KEY_PATH`). This lets existing Tauri installs update to the Rune app.
+
+The Rune app checks GitHub Releases once a day and from **Settings → About**, then **Esploro → Check for Updates…**. It downloads the architecture-specific zip, verifies the Developer ID signature for `app.esploro` (Team `7FBV4ZK9AA`) and the bundle version, swaps the app in place, and relaunches.
+
 ## MCP acceptance tests
 
 Install Node.js, Rust, Xcode Command Line Tools, and Docker with Compose support. Install the pinned MCP SDK client with `npm ci`, then run:

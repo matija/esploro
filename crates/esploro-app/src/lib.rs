@@ -10,6 +10,7 @@ mod settings_ui;
 mod table_ui;
 mod theme;
 mod ui;
+mod update;
 mod where_clause;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -434,6 +435,7 @@ pub struct Esploro {
     pub connecting: bool,
     pub palette: Option<TextEdit>,
     pub palette_pick: usize,
+    pub updates: update::Updates,
     pub demo: Option<demo::DemoDb>,
 }
 
@@ -510,6 +512,7 @@ impl Esploro {
             connecting: false,
             palette: None,
             palette_pick: 0,
+            updates: update::Updates::default(),
             demo: None,
         };
         state.open_welcome();
@@ -2776,6 +2779,11 @@ fn menus() -> Vec<rune::MenuItem<Esploro>> {
             .menu("Esploro"),
             "cmd+k",
         ),
+        MenuItem::new("Check for Updates…", |s: &mut Esploro, _| {
+            s.updates.check()
+        })
+        .id("check-updates")
+        .menu("Esploro"),
         MenuItem::new("Toggle Theme", |s: &mut Esploro, _| {
             let next = if s.dark {
                 "tairiki-light"
@@ -2806,6 +2814,7 @@ pub fn start() {
             s.start_async(&h);
             tx.instant();
         });
+        crate::update::start(handle.clone());
     })
     .run();
 }

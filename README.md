@@ -66,7 +66,10 @@ clean and match their remote default branches. Both macOS Rust targets must be
 installed.
 
 To change the version, run `./build/bump.sh <version>`, then commit and push
-the bump before releasing. The existing signing environment is required.
+the bump before releasing. The existing signing environment and the Tauri
+signing key at `~/.tauri/esploro.key` are required so older Tauri installs keep
+receiving updates; the scripts publish Tauri-compatible update assets alongside
+the Rune app updater archive.
 
 If the tap or website update fails, fix the error and retry with
 `npm run release:tap` or `npm run release:website` without rebuilding the app.
