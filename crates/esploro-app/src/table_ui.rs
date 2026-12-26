@@ -293,3 +293,42 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .child(toolbar)
         .child(body)
 }
+
+fn row_json(view: &TableView, row: usize) -> Option<String> {
+    use esploro_core::data::CellValue;
+    let data = view.data.as_ref()?;
+    let cells = data.rows.get(row)?;
+    let mut map = serde_json::Map::new();
+    for (column, cell) in data.columns.iter().zip(cells.iter()) {
+        let value = match cell {
+            CellValue::Null => serde_json::Value::Null,
+            CellValue::Bool(v) => serde_json::Value::Bool(*v),
+            CellValue::Int(v) => serde_json::Value::from(*v),
+            CellValue::Float(v) => serde_json::Number::from_f64(*v)
+                .map(serde_json::Value::Number)
+                .unwrap_or(serde_json::Value::Null),
+            CellValue::Json(v) => v.clone(),
+            CellValue::Text(v) | CellValue::Other(v) => serde_json::Value::String(v.clone()),
+            CellValue::Truncated(t) => serde_json::Value::String(t.value.clone()),
+        };
+        map.insert(column.name.clone(), value);
+    }
+    serde_json::to_string_pretty(&serde_json::Value::Object(map)).ok()
+}
+
+fn row_csv(view: &TableView, row: usize) -> Option<String> {
+    let data = view.data.as_ref()?;
+    let cells = data.rows.get(row)?;
+    let field = |cell: &esploro_core::data::CellValue| {
+        if cell.is_null() {
+            return String::new();
+        }
+        let value = cell.display();
+        if value.contains([',', '"', '\n', '\r']) {
+            format!("\"{}\"", value.replace('"', "\"\""))
+        } else {
+            value
+        }
+    };
+    Some(cells.iter().map(field).collect::<Vec<_>>().join(","))
+}

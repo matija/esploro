@@ -6,6 +6,12 @@ Esploro is a native macOS database client built with Tauri 2 (Rust backend + Rea
 
 ---
 
+## Rune migration
+
+A native Rune migration lives in `crates/esploro-core` (shared backend without Tauri or Rune) and `crates/esploro-app` (Rune UI and binary). The Tauri app remains the shipped app until signed Rune release checks pass. See [docs/rune-migration.md](docs/rune-migration.md) for layout, commands, and remaining parity gaps.
+
+---
+
 ## Stack
 
 | Layer | Technology |

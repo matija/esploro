@@ -92,3 +92,18 @@ For stdio, use an authorized signed candidate and a disposable database on Apple
 6. Restore the test Keychain state and close both processes.
 
 Record the candidate version, signing identity, macOS version, architecture, prompts, and query result. Record the missing prerequisite for any architecture that remains pending.
+
+## Rune app
+
+The Rune migration builds with Rust 1.99.1 from the workspace root:
+
+```sh
+cargo test -p esploro-core --lib
+cargo test -p esploro-app --lib
+cargo clippy -p esploro-app -p esploro-core --all-targets -- -D warnings
+cargo run -p esploro-app -- --scene table --snap /tmp/esploro.png
+```
+
+Use `ESPLORO_APP_DATA_DIR=/tmp/esploro-dev` to keep local runs away from installed app
+data. Packaging uses `build/mac-app-rune.sh`. See [rune-migration.md](rune-migration.md)
+for the architecture and the parity gaps that remain before replacing Tauri.
