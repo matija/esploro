@@ -47,6 +47,7 @@ pub fn poll(_s: &mut Esploro, _now: f64, _tx: &mut Tx) -> bool {
 
 pub fn on_key(s: &mut Esploro, ev: &KeyEvent, tx: &mut Tx) -> bool {
     if ev.is_command('k') {
+        s.palette_pick = 0;
         s.palette = Some(rune::TextEdit::default());
         tx.instant();
         return true;
@@ -318,6 +319,7 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
         .press_fill(p.selected)
         .press_scale(0.99)
         .on_press(|s: &mut Esploro, _tx: &mut Tx| {
+            s.palette_pick = 0;
             s.palette = Some(rune::TextEdit::default());
         })
         .child(icon_el(Icon::Search, 13.0, p.text_tertiary))
@@ -1670,137 +1672,397 @@ fn overlays(s: &Esploro, ui: &Ui) -> El {
     layer
 }
 
-type Command = (&'static str, fn(&mut Esploro));
+struct Command {
+    label: &'static str,
+    detail: &'static str,
+    shortcut: &'static str,
+    icon: Icon,
+    run: fn(&mut Esploro),
+}
 
 const COMMANDS: [Command; 13] = [
-    ("New Connection", |s| s.open_connection_form(None)),
-    ("New Query", |s| s.open_query_tab("Query", None, None)),
-    ("Roles", |s| s.open_roles()),
-    ("Settings", |s| s.open_settings()),
-    ("Appearance", |s| {
-        s.settings_section = SettingsSection::Appearance;
-        s.open_settings();
-    }),
-    ("Editor", |s| {
-        s.settings_section = SettingsSection::Editor;
-        s.open_settings();
-    }),
-    ("Data Grid", |s| {
-        s.settings_section = SettingsSection::DataGrid;
-        s.open_settings();
-    }),
-    ("MCP", |s| {
-        s.settings_section = SettingsSection::Mcp;
-        s.open_settings();
-    }),
-    ("MCP Activity", |s| {
-        s.settings_section = SettingsSection::McpActivity;
-        s.open_settings();
-    }),
-    ("License", |s| {
-        s.settings_section = SettingsSection::License;
-        s.open_settings();
-    }),
-    ("About", |s| {
-        s.settings_section = SettingsSection::About;
-        s.open_settings();
-    }),
-    ("Toggle Theme", |s| {
-        let next = if s.dark {
-            "tairiki-light"
-        } else {
-            "tairiki-dark"
-        };
-        s.update_settings(|p| p.ui.theme = next.to_string());
-        s.dark = !s.dark;
-    }),
-    ("Disconnect", |s| s.disconnect()),
+    Command {
+        label: "New Connection",
+        detail: "Connection",
+        shortcut: "⌘N",
+        icon: Icon::Plus,
+        run: |s| s.open_connection_form(None),
+    },
+    Command {
+        label: "New Query",
+        detail: "Query",
+        shortcut: "⌘T",
+        icon: Icon::Terminal,
+        run: |s| s.open_query_tab("Query", None, None),
+    },
+    Command {
+        label: "Roles",
+        detail: "Database",
+        shortcut: "",
+        icon: Icon::User,
+        run: |s| s.open_roles(),
+    },
+    Command {
+        label: "Settings",
+        detail: "Preferences",
+        shortcut: "⌘,",
+        icon: Icon::Settings,
+        run: |s| s.open_settings(),
+    },
+    Command {
+        label: "Appearance",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Sun,
+        run: |s| {
+            s.settings_section = SettingsSection::Appearance;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "Editor",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Terminal,
+        run: |s| {
+            s.settings_section = SettingsSection::Editor;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "Data Grid",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Grid,
+        run: |s| {
+            s.settings_section = SettingsSection::DataGrid;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "MCP",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Plug,
+        run: |s| {
+            s.settings_section = SettingsSection::Mcp;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "MCP Activity",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Layers,
+        run: |s| {
+            s.settings_section = SettingsSection::McpActivity;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "License",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Key,
+        run: |s| {
+            s.settings_section = SettingsSection::License;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "About",
+        detail: "Settings",
+        shortcut: "",
+        icon: Icon::Database,
+        run: |s| {
+            s.settings_section = SettingsSection::About;
+            s.open_settings();
+        },
+    },
+    Command {
+        label: "Toggle Theme",
+        detail: "Appearance",
+        shortcut: "",
+        icon: Icon::Moon,
+        run: |s| {
+            let next = if s.dark {
+                "tairiki-light"
+            } else {
+                "tairiki-dark"
+            };
+            s.update_settings(|p| p.ui.theme = next.to_string());
+            s.dark = !s.dark;
+        },
+    },
+    Command {
+        label: "Disconnect",
+        detail: "Connection",
+        shortcut: "",
+        icon: Icon::Plug,
+        run: |s| s.disconnect(),
+    },
 ];
+
+fn palette_indices(needle: &str) -> Vec<usize> {
+    let needle = needle.trim().to_lowercase();
+    COMMANDS
+        .iter()
+        .enumerate()
+        .filter(|(_, command)| {
+            needle.is_empty()
+                || command.label.to_lowercase().contains(&needle)
+                || command.detail.to_lowercase().contains(&needle)
+        })
+        .map(|(index, _)| index)
+        .collect()
+}
+
+fn palette_step(s: &mut Esploro, delta: i32) {
+    let count = s
+        .palette
+        .as_ref()
+        .map(|query| palette_indices(&query.text).len())
+        .unwrap_or(0);
+    if count == 0 {
+        return;
+    }
+    let current = s.palette_pick.min(count - 1) as i32;
+    s.palette_pick = (current + delta).rem_euclid(count as i32) as usize;
+}
+
+fn palette_run_pick(s: &mut Esploro, tx: &mut Tx) {
+    let Some(query) = s.palette.as_ref() else {
+        return;
+    };
+    let indices = palette_indices(&query.text);
+    if indices.is_empty() {
+        return;
+    }
+    let pick = s.palette_pick.min(indices.len() - 1);
+    let command = indices[pick];
+    s.palette = None;
+    (COMMANDS[command].run)(s);
+    tx.instant();
+}
 
 fn palette_modal(s: &Esploro, ui: &Ui) -> El {
     let Some(query) = &s.palette else {
         return el();
     };
     let p = ui.p;
-    let needle = query.text.trim().to_lowercase();
+    let indices = palette_indices(&query.text);
+    let pick = if indices.is_empty() {
+        0
+    } else {
+        s.palette_pick.min(indices.len() - 1)
+    };
     let scrim = el()
         .key("palette-scrim")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
-        .fill(Color::BLACK.alpha(0.3))
+        .fill(Color::BLACK.alpha(if ui.dark { 0.42 } else { 0.24 }))
         .hover_passes_below()
         .on_press(|s: &mut Esploro| s.palette = None);
-    let mut list = col().w_full().gap(1.0);
-    let mut shown = 0;
-    for (index, (label, run)) in COMMANDS.iter().enumerate() {
-        if !needle.is_empty() && !label.to_lowercase().contains(&needle) {
-            continue;
+    let mut list = col().key("palette-list").w_full().gap(1.0).padding(6.0);
+    for (position, index) in indices.iter().copied().enumerate() {
+        let command = &COMMANDS[index];
+        let selected = position == pick;
+        let (ink, sub) = if selected {
+            (p.inverse, p.inverse.alpha(0.78))
+        } else {
+            (p.text, p.text_tertiary)
+        };
+        let mut item = row()
+            .key(format!("palette-cmd-{index}"))
+            .role("button")
+            .label(command.label)
+            .focusable(true)
+            .press_on_return()
+            .cursor(Cursor::Pointer)
+            .w_full()
+            .h(32.0)
+            .px(9.0)
+            .gap(9.0)
+            .center_y()
+            .radius(7.0)
+            .fill(if selected {
+                p.accent
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if selected { p.accent } else { p.hover })
+            .on_press(move |s: &mut Esploro, tx: &mut Tx| {
+                s.palette = None;
+                (COMMANDS[index].run)(s);
+                tx.instant();
+            })
+            .child(icon_el(
+                command.icon,
+                14.0,
+                if selected {
+                    p.inverse
+                } else {
+                    p.text_secondary
+                },
+            ))
+            .child(
+                text(command.label)
+                    .font(theme::body())
+                    .color(ink)
+                    .grow(1.0)
+                    .truncate(),
+            )
+            .child(text(command.detail).font(theme::label()).color(sub));
+        if !command.shortcut.is_empty() {
+            item = item.child(
+                text(command.shortcut)
+                    .font(theme::mono_medium(11.0))
+                    .color(sub),
+            );
         }
-        shown += 1;
+        list = list.child(item);
+    }
+    if indices.is_empty() {
         list = list.child(
-            el().key(format!("palette-cmd-{index}"))
-                .role("button")
-                .label(*label)
-                .focusable(true)
-                .press_on_return()
-                .cursor(Cursor::Pointer)
+            col()
                 .w_full()
-                .h(30.0)
-                .px(10.0)
-                .center_y()
-                .radius(6.0)
-                .hover_fill(p.hover)
-                .on_press(move |s: &mut Esploro, _tx: &mut Tx| {
-                    s.palette = None;
-                    run(s);
-                })
-                .child(text(*label).font(theme::body()).color(p.text)),
+                .py(26.0)
+                .center()
+                .gap(4.0)
+                .child(icon_el(Icon::Search, 18.0, p.text_tertiary))
+                .child(
+                    text("No matching commands")
+                        .font(theme::body())
+                        .color(p.text_secondary),
+                ),
         );
     }
-    if shown == 0 {
-        list = list.child(
-            text("No matching commands")
+    let count = indices.len();
+    let footer = row()
+        .key("palette-footer")
+        .w_full()
+        .h(32.0)
+        .px(14.0)
+        .gap(14.0)
+        .center_y()
+        .border_sides([ui.hair, 0.0, 0.0, 0.0], p.separator)
+        .child(
+            text(format!(
+                "{count} command{}",
+                if count == 1 { "" } else { "s" }
+            ))
+            .font(theme::label())
+            .color(p.text_tertiary),
+        )
+        .child(el().grow(1.0))
+        .child(
+            text("↑↓ Navigate")
                 .font(theme::label())
-                .color(p.text_secondary)
-                .padding(8.0),
+                .color(p.text_tertiary),
+        )
+        .child(text("↵ Run").font(theme::label()).color(p.text_tertiary))
+        .child(
+            text("esc Close")
+                .font(theme::label())
+                .color(p.text_tertiary),
         );
-    }
+    let search = row()
+        .key("palette-search")
+        .w_full()
+        .h(50.0)
+        .px(14.0)
+        .gap(10.0)
+        .center_y()
+        .child(icon_el(Icon::Search, 16.0, p.text_secondary))
+        .child(
+            text_input(query, rune::TextStyle::new(15.0, 400.0))
+                .key("palette-input")
+                .label("Command")
+                .placeholder("Search commands…", p.text_tertiary)
+                .single_line()
+                .color(p.text)
+                .caret(p.accent, p.accent.alpha(0.25))
+                .align_y(Align::Center)
+                .no_focus_ring()
+                .grow(1.0)
+                .min_w(0.0)
+                .h(50.0)
+                .on_edit(|s: &mut Esploro| s.palette.as_mut().unwrap())
+                .on_key_preview(|s: &mut Esploro, ev: &KeyEvent, tx: &mut Tx| match ev.key {
+                    Key::Down => {
+                        palette_step(s, 1);
+                        tx.instant();
+                        true
+                    }
+                    Key::Up => {
+                        palette_step(s, -1);
+                        tx.instant();
+                        true
+                    }
+                    Key::Enter => {
+                        palette_run_pick(s, tx);
+                        true
+                    }
+                    Key::Escape => {
+                        s.palette = None;
+                        tx.instant();
+                        true
+                    }
+                    _ => {
+                        s.palette_pick = 0;
+                        false
+                    }
+                })
+                .on_submit(|s: &mut Esploro, tx: &mut Tx| palette_run_pick(s, tx)),
+        )
+        .child(
+            row()
+                .h(20.0)
+                .px(6.0)
+                .center()
+                .radius(5.0)
+                .fill(p.control)
+                .child(
+                    text("esc")
+                        .font(theme::mono_medium(10.0))
+                        .color(p.text_tertiary),
+                ),
+        );
     let card = col()
         .key("palette-card")
         .role("dialog")
         .label("Command palette")
-        .w(460.0)
-        .max_h(420.0)
-        .gap(6.0)
-        .padding(8.0)
+        .w(560.0)
+        .max_h(440.0)
+        .gap(0.0)
         .radius(12.0)
         .fill(p.bg)
         .border(1.0, p.separator)
-        .shadow(12.0, 36.0, Color::BLACK.alpha(0.18))
-        .child(
-            text_input(query, theme::body())
-                .key("palette-input")
-                .label("Command")
-                .placeholder("Search commands…", p.text_tertiary)
-                .color(p.text)
-                .h(32.0)
-                .px(8.0)
-                .radius(6.0)
-                .fill(p.control)
-                .border(1.0, Color::TRANSPARENT)
-                .focus_border(p.accent.alpha(0.4))
-                .autofocus()
-                .on_edit(|s: &mut Esploro| s.palette.as_mut().unwrap()),
+        .shadow(
+            20.0,
+            52.0,
+            Color::BLACK.alpha(if ui.dark { 0.45 } else { 0.22 }),
         )
-        .child(list.scroll(rune::ScrollSpec::default()).max_h(320.0));
+        .clip_soft(12.0)
+        .child(search)
+        .child(el().w_full().h(ui.hair).fill(p.separator))
+        .child(
+            list.scroll(rune::ScrollSpec {
+                stick_bottom: false,
+            })
+            .max_h(340.0)
+            .scroll_bar(&ui.kit),
+        )
+        .child(el().w_full().h(ui.hair).fill(p.separator))
+        .child(footer);
     col()
         .key("palette-layer")
         .absolute(0.0, 0.0)
         .w_full()
         .h_full()
         .items_center()
-        .pt(86.0)
+        .pt(96.0)
         .child(scrim)
         .child(card)
 }

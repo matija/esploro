@@ -127,6 +127,18 @@ pub fn display() -> TextStyle {
     TextStyle::new(20.0, 600.0)
 }
 
+pub fn page_title() -> TextStyle {
+    TextStyle::new(17.0, 600.0)
+}
+
+pub fn body_small() -> TextStyle {
+    TextStyle::new(12.0, 400.0)
+}
+
+pub fn body_medium() -> TextStyle {
+    TextStyle::new(13.0, 500.0)
+}
+
 pub fn bar_title() -> TextStyle {
     TextStyle::new(15.0, 600.0)
 }

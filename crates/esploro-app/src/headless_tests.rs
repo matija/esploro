@@ -659,3 +659,28 @@ fn plain_cell_click_clears_row_selection() {
     assert_eq!(view.selected_cell, Some((0, 1)));
     let _ = tab_id;
 }
+
+#[test]
+fn command_palette_keyboard_selects_and_runs() {
+    let (mut rt, _dir) = temp_app();
+    let mut ev = rune::KeyEvent::from(rune::Key::Command('k'));
+    ev.mods = rune::Mods::CMD;
+    rt.update(|s, tx| {
+        assert!(ui::on_key(s, &ev, tx));
+        tx.instant();
+    });
+    rt.frame(1.0 / 60.0);
+    let (x, y) = rt.find("palette-input").unwrap();
+    rt.pointer_move(x, y);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1.0 / 60.0);
+    type_text(&mut rt, "new");
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent::from(rune::Key::Down));
+    rt.frame(1.0 / 60.0);
+    rt.key(rune::KeyEvent::from(rune::Key::Enter));
+    rt.frame(1.0 / 60.0);
+    assert!(rt.state.palette.is_none());
+    assert_eq!(rt.state.tabs[rt.state.active].title, "Query");
+}

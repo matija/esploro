@@ -29,6 +29,8 @@ cargo run -p esploro-app -- --scene suggest --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene query --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene form --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene settings --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene appearance --snap /tmp/esploro.png
+cargo run -p esploro-app -- --scene palette --snap /tmp/esploro.png
 cargo run -p esploro-app -- --scene table --tree /tmp/esploro-tree.json
 ```
 

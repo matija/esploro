@@ -433,6 +433,7 @@ pub struct Esploro {
     pub menu: Option<PopupMenuRequest>,
     pub connecting: bool,
     pub palette: Option<TextEdit>,
+    pub palette_pick: usize,
     pub demo: Option<demo::DemoDb>,
 }
 
@@ -508,6 +509,7 @@ impl Esploro {
             menu: None,
             connecting: false,
             palette: None,
+            palette_pick: 0,
             demo: None,
         };
         state.open_welcome();
@@ -2548,6 +2550,15 @@ fn scene_settings(s: &mut Esploro) {
     s.open_settings();
 }
 
+fn scene_palette(s: &mut Esploro) {
+    s.palette = Some(TextEdit::default());
+}
+
+fn scene_appearance(s: &mut Esploro) {
+    s.settings_section = SettingsSection::Appearance;
+    s.open_settings();
+}
+
 fn scene_dark(s: &mut Esploro) {
     s.dark = true;
 }
@@ -2705,6 +2716,8 @@ fn app_spec() -> AppSpec<Esploro> {
         scenes: &[
             ("form", scene_form),
             ("settings", scene_settings),
+            ("palette", scene_palette),
+            ("appearance", scene_appearance),
             ("dark", scene_dark),
             ("table", scene_table),
             ("query", scene_query),
@@ -2756,6 +2769,7 @@ fn menus() -> Vec<rune::MenuItem<Esploro>> {
         ),
         keys(
             MenuItem::new("Command Palette…", |s: &mut Esploro, _| {
+                s.palette_pick = 0;
                 s.palette = Some(TextEdit::default());
             })
             .id("palette")
