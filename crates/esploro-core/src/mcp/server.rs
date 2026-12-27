@@ -1,4 +1,4 @@
-use http_body_util::Full;
+use super::body::Full;
 use hyper::{server::conn::http1, service::service_fn};
 use hyper_util::rt::TokioIo;
 use std::{
@@ -116,7 +116,7 @@ impl McpListener {
                                 let caller = caller.clone();
                                 async move {
                                     let response = super::transport::handle_with_tools(request, &token, &host, &caller, tools.as_ref()).await
-                                        .map(|body| Full::new(hyper::body::Bytes::from(body)));
+                                        .map(Full::new);
                                     deadline.send_replace(Some((Instant::now() + Duration::from_secs(15), true)));
                                     Ok::<_, Infallible>(response)
                                 }

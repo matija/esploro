@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 
+use crate::timestamp::now_rfc3339;
 use crate::AppError;
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -43,7 +43,7 @@ pub async fn save_query(
     sql: String,
 ) -> Result<String, AppError> {
     let mut queries = load(directory).await;
-    let now = Utc::now().to_rfc3339();
+    let now = now_rfc3339();
 
     if let Some(existing_id) = id {
         if let Some(q) = queries.iter_mut().find(|q| q.id == existing_id) {

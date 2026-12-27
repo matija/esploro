@@ -1,3 +1,4 @@
+use crate::timestamp::{now_rfc3339, parse_rfc3339};
 use crate::AppError;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -102,9 +103,7 @@ impl Change {
 }
 
 fn retain_latest(entries: &mut Vec<Activity>) {
-    entries.sort_by_cached_key(|entry| {
-        Reverse(chrono::DateTime::parse_from_rfc3339(&entry.started_at).ok())
-    });
+    entries.sort_by_cached_key(|entry| Reverse(parse_rfc3339(&entry.started_at)));
     entries.truncate(super::HISTORY_RETENTION);
 }
 
@@ -341,7 +340,7 @@ impl ActivityStore {
         let id = Uuid::new_v4().to_string();
         let entry = Activity {
             id: id.clone(),
-            started_at: chrono::Utc::now().to_rfc3339(),
+            started_at: now_rfc3339(),
             profile_id: profile_id.into(),
             profile_label,
             sql: sql.into(),

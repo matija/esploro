@@ -1,8 +1,7 @@
+use super::body::{collect_limited, CollectError};
 use super::MAX_HTTP_BODY_BYTES;
 use http::{header, Request, StatusCode};
 use http_body::Body;
-use http_body_util::{BodyExt, Limited};
-use subtle::ConstantTimeEq;
 
 pub(super) const DESKTOP_HOST: &str = "127.0.0.1:19482";
 
@@ -39,27 +38,33 @@ where
         .ok_or(StatusCode::UNAUTHORIZED)?;
     if token.is_empty()
         || authorizations.next().is_some()
-        || !bool::from(supplied.ct_eq(token.as_bytes()))
+        || !constant_time_eq(supplied, token.as_bytes())
     {
         return Err(StatusCode::UNAUTHORIZED);
     }
     let (parts, body) = request.into_parts();
     let body = tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        Limited::new(body, MAX_HTTP_BODY_BYTES).collect(),
+        collect_limited(body, MAX_HTTP_BODY_BYTES),
     )
     .await
     .map_err(|_| StatusCode::REQUEST_TIMEOUT)?
-    .map_err(|error| {
-        if error.is::<http_body_util::LengthLimitError>() {
-            StatusCode::PAYLOAD_TOO_LARGE
-        } else {
-            StatusCode::BAD_REQUEST
-        }
-    })?
-    .to_bytes()
-    .to_vec();
+    .map_err(|error| match error {
+        CollectError::LengthLimit => StatusCode::PAYLOAD_TOO_LARGE,
+        CollectError::Body(_) => StatusCode::BAD_REQUEST,
+    })?;
     Ok(Request::from_parts(parts, body))
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut difference = 0u8;
+    for (left, right) in left.iter().zip(right) {
+        difference |= left ^ right;
+    }
+    std::hint::black_box(difference) == 0
 }
 
 pub use super::dispatch::PROTOCOL_VERSION;
@@ -184,7 +189,7 @@ fn response(status: StatusCode, body: Option<serde_json::Value>) -> http::Respon
 #[cfg(test)]
 mod tests {
     use super::*;
-    use http_body_util::Full;
+    use crate::mcp::body::Full;
 
     const TOKEN: &str = "0123456789abcdef";
 

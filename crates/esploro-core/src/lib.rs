@@ -4,11 +4,13 @@ pub mod connections;
 pub mod data;
 pub mod db;
 pub mod error;
+pub mod keychain;
 pub mod license;
 pub mod mcp;
 pub mod roles;
 pub mod saved_queries;
 pub mod schema;
+mod timestamp;
 
 pub use error::AppError;
 

@@ -21,31 +21,42 @@ struct AppErrorWire {
     position: Option<u32>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum AppError {
-    #[error("Session not found")]
     SessionNotFound,
-    #[error("busy: retryable; two database tools are already running")]
     McpBusy,
-    #[error("{0}")]
     McpTimeout(String),
-    #[error("{0}")]
     Connection(String),
-    #[error("{message}")]
     Sql {
         code: Option<String>,
         position: Option<u32>,
         message: String,
     },
-    #[error("{0}")]
     Validation(String),
-    #[error("{0}")]
     License(String),
-    #[error("{0}")]
     Io(String),
-    #[error("{0}")]
     Internal(String),
 }
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            AppError::SessionNotFound => f.write_str("Session not found"),
+            AppError::McpBusy => {
+                f.write_str("busy: retryable; two database tools are already running")
+            }
+            AppError::McpTimeout(message)
+            | AppError::Connection(message)
+            | AppError::Validation(message)
+            | AppError::License(message)
+            | AppError::Io(message)
+            | AppError::Internal(message) => f.write_str(message),
+            AppError::Sql { message, .. } => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for AppError {}
 
 impl AppError {
     /// Stable discriminant used as the serialized `kind` field. The frontend
@@ -214,8 +225,8 @@ impl From<serde_json::Error> for AppError {
     }
 }
 
-impl From<keyring::Error> for AppError {
-    fn from(e: keyring::Error) -> Self {
+impl From<crate::keychain::Error> for AppError {
+    fn from(e: crate::keychain::Error) -> Self {
         AppError::Internal(e.to_string())
     }
 }

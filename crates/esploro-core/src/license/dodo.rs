@@ -2,11 +2,13 @@
 //! re-validation task. License-domain state (the keychain-stored license) lives
 //! in the parent module; this module only talks to Dodo and refreshes that state.
 
-use chrono::Utc;
+use std::time::Duration;
+
 use serde_json::Value;
 use tokio::io::AsyncWriteExt;
 
 use super::{clear_stored_license, read_stored_license, write_stored_license, StoredLicense};
+use crate::timestamp::{now_rfc3339, parse_rfc3339, Timestamp};
 
 const DODO_BASE: &str = if cfg!(debug_assertions) {
     "https://test.dodopayments.com"
@@ -108,18 +110,17 @@ pub async fn revalidate_license_background() {
     let Some(stored) = read_stored_license() else {
         return;
     };
-    let Ok(validated_at) = chrono::DateTime::parse_from_rfc3339(&stored.validated_at) else {
+    let Some(validated_at) = parse_rfc3339(&stored.validated_at) else {
         return;
     };
-    let age = Utc::now() - validated_at.with_timezone(&Utc);
-    if age < chrono::Duration::hours(24) {
+    if Timestamp::now().within(validated_at, Duration::from_secs(24 * 3_600)) {
         return;
     }
     match call_dodo_validate(&stored.license_key).await {
         Ok(true) => {
             let refreshed = StoredLicense {
                 license_key: stored.license_key,
-                validated_at: Utc::now().to_rfc3339(),
+                validated_at: now_rfc3339(),
             };
             write_stored_license(&refreshed).ok();
         }

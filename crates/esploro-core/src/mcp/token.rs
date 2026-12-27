@@ -1,15 +1,17 @@
+use crate::keychain::{self, Entry};
+
 const KEYCHAIN_SERVICE: &str = "app.esploro.mcp";
 const KEYCHAIN_ACCOUNT: &str = "bearer-token";
 
-pub fn load_or_create() -> Result<String, keyring::Error> {
-    load_or_create_with(&keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?)
+pub fn load_or_create() -> Result<String, keychain::Error> {
+    load_or_create_with(&Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?)
 }
 
-pub fn replace() -> Result<String, keyring::Error> {
-    replace_with(&keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?)
+pub fn replace() -> Result<String, keychain::Error> {
+    replace_with(&Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?)
 }
 
-fn replace_with(store: &impl Store) -> Result<String, keyring::Error> {
+fn replace_with(store: &impl Store) -> Result<String, keychain::Error> {
     let token = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -20,24 +22,24 @@ fn replace_with(store: &impl Store) -> Result<String, keyring::Error> {
 }
 
 trait Store {
-    fn get(&self) -> Result<String, keyring::Error>;
-    fn set(&self, token: &str) -> Result<(), keyring::Error>;
+    fn get(&self) -> Result<String, keychain::Error>;
+    fn set(&self, token: &str) -> Result<(), keychain::Error>;
 }
 
-impl Store for keyring::Entry {
-    fn get(&self) -> Result<String, keyring::Error> {
+impl Store for Entry {
+    fn get(&self) -> Result<String, keychain::Error> {
         self.get_password()
     }
 
-    fn set(&self, token: &str) -> Result<(), keyring::Error> {
+    fn set(&self, token: &str) -> Result<(), keychain::Error> {
         self.set_password(token)
     }
 }
 
-fn load_or_create_with(store: &impl Store) -> Result<String, keyring::Error> {
+fn load_or_create_with(store: &impl Store) -> Result<String, keychain::Error> {
     match store.get() {
         Ok(token) => Ok(token),
-        Err(keyring::Error::NoEntry) => replace_with(store),
+        Err(keychain::Error::NoEntry) => replace_with(store),
         Err(error) => Err(error),
     }
 }
@@ -55,18 +57,18 @@ mod tests {
     }
 
     impl Store for MemoryStore {
-        fn get(&self) -> Result<String, keyring::Error> {
+        fn get(&self) -> Result<String, keychain::Error> {
             if self.fail_read {
-                return Err(keyring::Error::NoStorageAccess(Box::new(
+                return Err(keychain::Error::NoStorageAccess(Box::new(
                     std::io::Error::other("read failed"),
                 )));
             }
-            self.token.borrow().clone().ok_or(keyring::Error::NoEntry)
+            self.token.borrow().clone().ok_or(keychain::Error::NoEntry)
         }
 
-        fn set(&self, token: &str) -> Result<(), keyring::Error> {
+        fn set(&self, token: &str) -> Result<(), keychain::Error> {
             if self.fail_write {
-                return Err(keyring::Error::NoStorageAccess(Box::new(
+                return Err(keychain::Error::NoStorageAccess(Box::new(
                     std::io::Error::other("write failed"),
                 )));
             }
@@ -104,7 +106,7 @@ mod tests {
         };
         assert!(matches!(
             load_or_create_with(&store),
-            Err(keyring::Error::NoStorageAccess(_))
+            Err(keychain::Error::NoStorageAccess(_))
         ));
         assert!(store.token.borrow().is_none());
     }
@@ -130,7 +132,7 @@ mod tests {
         };
         assert!(matches!(
             load_or_create_with(&store),
-            Err(keyring::Error::NoStorageAccess(_))
+            Err(keychain::Error::NoStorageAccess(_))
         ));
         assert!(store.token.borrow().is_none());
     }

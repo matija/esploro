@@ -1,9 +1,11 @@
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
-use chrono::Utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::keychain::Entry;
+use crate::timestamp::{now_rfc3339, parse_rfc3339, Timestamp};
 use crate::{AppError, AppState};
 
 mod dodo;
@@ -70,10 +72,10 @@ pub struct UserPrefs {
 // ---------------------------------------------------------------------------
 
 fn read_stored_license() -> Option<StoredLicense> {
-    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).ok()?;
+    let entry = Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT).ok()?;
     match entry.get_password() {
         Ok(json) => serde_json::from_str(&json).ok(),
-        Err(keyring::Error::NoEntry) => None,
+        Err(crate::keychain::Error::NoEntry) => None,
         Err(e) => {
             eprintln!("failed to read license from keychain: {e}");
             None
@@ -83,12 +85,12 @@ fn read_stored_license() -> Option<StoredLicense> {
 
 fn write_stored_license(stored: &StoredLicense) -> Result<(), AppError> {
     let json = serde_json::to_string(stored)?;
-    let entry = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?;
+    let entry = Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT)?;
     entry.set_password(&json).map_err(AppError::from)
 }
 
 fn clear_stored_license() {
-    if let Ok(entry) = keyring::Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) {
+    if let Ok(entry) = Entry::new(KEYCHAIN_SERVICE, KEYCHAIN_ACCOUNT) {
         entry.delete_password().ok();
     }
 }
@@ -147,7 +149,7 @@ async fn load_prefs(directory: &Path) -> UserPrefs {
     UserPrefs {
         usage_type_answered: false,
         usage_type: None,
-        first_launch: Utc::now().to_rfc3339(),
+        first_launch: now_rfc3339(),
         commercial_detected_at: None,
         ui_theme: None,
         ui: None,
@@ -170,12 +172,11 @@ fn compute_status_pure(
     stored: Option<&StoredLicense>,
     prefs: &UserPrefs,
     banner_dismissed: bool,
-    now: chrono::DateTime<Utc>,
+    now: Timestamp,
 ) -> LicenseStatus {
     if let Some(stored) = stored {
-        if let Ok(validated_at) = chrono::DateTime::parse_from_rfc3339(&stored.validated_at) {
-            let age = now - validated_at.with_timezone(&Utc);
-            if age < chrono::Duration::days(14) {
+        if let Some(validated_at) = parse_rfc3339(&stored.validated_at) {
+            if now.within(validated_at, Duration::from_secs(14 * 86_400)) {
                 return LicenseStatus {
                     tier: LicenseTier::Commercial,
                     banner_visible: false,
@@ -207,10 +208,8 @@ fn compute_status_pure(
     }
 
     // Personal or unknown — check if we should show the usage dialog
-    let first_launch = chrono::DateTime::parse_from_rfc3339(&prefs.first_launch)
-        .map(|dt| dt.with_timezone(&Utc))
-        .unwrap_or(now);
-    let days_since_launch = (now - first_launch).num_days();
+    let first_launch = parse_rfc3339(&prefs.first_launch).unwrap_or(now);
+    let days_since_launch = now.days_since(first_launch);
     let show_usage_dialog = !prefs.usage_type_answered && days_since_launch >= 3;
 
     let tier = if prefs.usage_type.as_deref() == Some("personal") {
@@ -232,7 +231,7 @@ fn compute_status_pure(
 async fn compute_status(directory: &Path, banner_dismissed: bool) -> LicenseStatus {
     let prefs = load_prefs(directory).await;
     let stored = read_stored_license();
-    compute_status_pure(stored.as_ref(), &prefs, banner_dismissed, Utc::now())
+    compute_status_pure(stored.as_ref(), &prefs, banner_dismissed, Timestamp::now())
 }
 
 // ---------------------------------------------------------------------------
@@ -257,7 +256,7 @@ pub async fn activate_license(
         Ok(true) => {
             let stored = StoredLicense {
                 license_key: key.trim().to_string(),
-                validated_at: Utc::now().to_rfc3339(),
+                validated_at: now_rfc3339(),
             };
             write_stored_license(&stored)?;
             let dismissed = *state.banner_dismissed.lock().await;
@@ -286,7 +285,7 @@ pub async fn answer_usage_dialog(
     prefs.usage_type_answered = true;
     prefs.usage_type = Some(answer.clone());
     if answer == "commercial" && prefs.commercial_detected_at.is_none() {
-        prefs.commercial_detected_at = Some(Utc::now().to_rfc3339());
+        prefs.commercial_detected_at = Some(now_rfc3339());
     }
     save_prefs(directory, &prefs).await?;
     let dismissed = *state.banner_dismissed.lock().await;
@@ -303,7 +302,7 @@ pub async fn notify_connection_count(
 ) -> Result<LicenseStatus, AppError> {
     let mut prefs = load_prefs(directory).await;
     if count >= 4 && prefs.commercial_detected_at.is_none() {
-        prefs.commercial_detected_at = Some(Utc::now().to_rfc3339());
+        prefs.commercial_detected_at = Some(now_rfc3339());
         save_prefs(directory, &prefs).await?;
     }
     let dismissed = *state.banner_dismissed.lock().await;
@@ -378,13 +377,12 @@ pub async fn set_ui_preferences(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::Duration;
 
     fn base_prefs() -> UserPrefs {
         UserPrefs {
             usage_type_answered: false,
             usage_type: None,
-            first_launch: Utc::now().to_rfc3339(),
+            first_launch: now_rfc3339(),
             commercial_detected_at: None,
             ui_theme: None,
             ui: None,
@@ -392,7 +390,7 @@ mod tests {
         }
     }
 
-    fn stored(validated_at: chrono::DateTime<Utc>) -> StoredLicense {
+    fn stored(validated_at: Timestamp) -> StoredLicense {
         StoredLicense {
             license_key: "test-key".to_string(),
             validated_at: validated_at.to_rfc3339(),
@@ -403,8 +401,8 @@ mod tests {
 
     #[test]
     fn freshly_validated_key_is_commercial() {
-        let now = Utc::now();
-        let s = stored(now - Duration::hours(1));
+        let now = Timestamp::now();
+        let s = stored(now.minus(Duration::from_secs(3_600)));
         let status = compute_status_pure(Some(&s), &base_prefs(), false, now);
         assert_eq!(status.tier, LicenseTier::Commercial);
         assert!(!status.banner_visible);
@@ -413,8 +411,8 @@ mod tests {
 
     #[test]
     fn key_validated_13_days_ago_is_still_commercial() {
-        let now = Utc::now();
-        let s = stored(now - Duration::days(13));
+        let now = Timestamp::now();
+        let s = stored(now.minus(Duration::from_secs(13 * 86_400)));
         let status = compute_status_pure(Some(&s), &base_prefs(), false, now);
         assert_eq!(status.tier, LicenseTier::Commercial);
         assert!(!status.revalidation_required);
@@ -422,8 +420,8 @@ mod tests {
 
     #[test]
     fn key_validated_over_14_days_ago_requires_revalidation() {
-        let now = Utc::now();
-        let s = stored(now - Duration::days(15));
+        let now = Timestamp::now();
+        let s = stored(now.minus(Duration::from_secs(15 * 86_400)));
         let status = compute_status_pure(Some(&s), &base_prefs(), false, now);
         assert_eq!(status.tier, LicenseTier::Unlicensed);
         assert!(status.revalidation_required);
@@ -434,7 +432,7 @@ mod tests {
     fn commercial_detected_shows_banner_immediately() {
         // No 14-day grace period: as soon as commercial usage is detected the banner is shown
         // (subject only to session dismissal).
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut prefs = base_prefs();
         prefs.commercial_detected_at = Some(now.to_rfc3339());
         let status = compute_status_pure(None, &prefs, false, now);
@@ -446,7 +444,7 @@ mod tests {
 
     #[test]
     fn commercial_detected_banner_hidden_when_dismissed_for_session() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut prefs = base_prefs();
         prefs.commercial_detected_at = Some(now.to_rfc3339());
         let status = compute_status_pure(None, &prefs, true, now);
@@ -458,9 +456,10 @@ mod tests {
     fn commercial_detected_long_ago_still_shows_banner() {
         // Sanity: the previous 14-day grace bug suppressed the banner for 14 days. Even a
         // long-ago detection must still surface the banner now.
-        let now = Utc::now();
+        let now = Timestamp::now();
         let mut prefs = base_prefs();
-        prefs.commercial_detected_at = Some((now - Duration::days(20)).to_rfc3339());
+        prefs.commercial_detected_at =
+            Some(now.minus(Duration::from_secs(20 * 86_400)).to_rfc3339());
         let status = compute_status_pure(None, &prefs, false, now);
         assert!(status.banner_visible);
         assert!(status.grace_period_ends.is_none());
@@ -468,7 +467,7 @@ mod tests {
 
     #[test]
     fn no_stored_license_no_commercial_detection_is_unlicensed_no_banner() {
-        let now = Utc::now();
+        let now = Timestamp::now();
         let status = compute_status_pure(None, &base_prefs(), false, now);
         assert_eq!(status.tier, LicenseTier::Unlicensed);
         assert!(!status.banner_visible);

@@ -1,4 +1,5 @@
 pub mod activity;
+mod body;
 mod dispatch;
 pub mod lifecycle;
 pub use lifecycle::McpHost;

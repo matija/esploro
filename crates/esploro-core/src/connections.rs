@@ -11,6 +11,8 @@ use crate::db::{
     humanize_connection_error, mysql_conn, CONNECT_TIMEOUT, KEEPALIVE_IDLE, POOL_WAIT_TIMEOUT,
     RECYCLE_TIMEOUT,
 };
+use crate::keychain::Entry;
+use crate::timestamp::now_rfc3339;
 use crate::{AppError, AppState, DriverSession, SessionInfo, Sessions};
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
@@ -98,8 +100,8 @@ fn error_chain(e: impl std::error::Error) -> String {
 // Keychain helpers
 // ---------------------------------------------------------------------------
 
-fn keychain_entry(id: &str) -> Result<keyring::Entry, AppError> {
-    keyring::Entry::new("esploro", &format!("connection:{id}")).map_err(AppError::from)
+fn keychain_entry(id: &str) -> Result<Entry, AppError> {
+    Entry::new("esploro", &format!("connection:{id}")).map_err(AppError::from)
 }
 
 // ---------------------------------------------------------------------------
@@ -263,7 +265,7 @@ pub async fn create_connection(
     password: String,
 ) -> Result<String, AppError> {
     let id = Uuid::new_v4().to_string();
-    let now = chrono::Utc::now().to_rfc3339();
+    let now = now_rfc3339();
 
     // Store password in Keychain before writing the profile
     keychain_entry(&id)?.set_password(&password)?;
@@ -315,7 +317,7 @@ pub async fn update_connection(
     profile.username = input.username;
     profile.ssl_mode = input.ssl_mode;
     profile.pool_max_connections = input.pool_max_connections;
-    profile.updated_at = chrono::Utc::now().to_rfc3339();
+    profile.updated_at = now_rfc3339();
 
     if let Some(pwd) = password {
         keychain_entry(&id)?.set_password(&pwd)?;
