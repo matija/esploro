@@ -17,7 +17,7 @@ export TAURI_SIGNING_PRIVATE_KEY_PATH="$signing/esploro.key"
 (
   umask 077
   printf '%s\n' "$APPLE_API_KEY_P8" > "$APPLE_API_KEY_PATH"
-  printf '%s\n' "$TAURI_SIGNING_PRIVATE_KEY" > "$TAURI_SIGNING_PRIVATE_KEY_PATH"
+  printf '%s' "$TAURI_SIGNING_PRIVATE_KEY" | tr -d '[:space:]' > "$TAURI_SIGNING_PRIVATE_KEY_PATH"
   printf '%s' "$APPLE_CERTIFICATE_BASE64" | base64 -D > "$signing/certificate.p12"
 )
 
