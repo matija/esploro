@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "esploro-app"
-version = "0.13.3"
+version = "0.13.4"
 dependencies = [
  "esploro-core",
  "rune",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "esploro-core"
-version = "0.13.3"
+version = "0.13.4"
 dependencies = [
  "deadpool-postgres",
  "futures-util",
