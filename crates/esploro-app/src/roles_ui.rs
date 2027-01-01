@@ -36,7 +36,14 @@ fn property(ui: &Ui, label: &str, value: &str) -> El {
                 .color(p.text_secondary)
                 .w(130.0),
         )
-        .child(text(value.to_string()).font(theme::body()).color(p.text))
+        .child(
+            text(value.to_string())
+                .font(theme::body())
+                .color(p.text)
+                .grow(1.0)
+                .min_w(0.0)
+                .wrap(),
+        )
 }
 
 pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
@@ -50,16 +57,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .as_ref()
         .is_some_and(|session| matches!(session.driver, DbDriver::Postgres));
 
-    let toolbar = row()
-        .key(format!("roles-toolbar-{tab_id}"))
-        .w_full()
-        .h(42.0)
-        .px(12.0)
-        .gap(8.0)
-        .center_y()
-        .fill(p.bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-        .child(icon_el(Icon::User, 14.0, p.keyword))
+    let toolbar = crate::ui::workspace_toolbar(ui, format!("roles-toolbar-{tab_id}"))
+        .child(icon_el(Icon::User, 16.0, p.text_secondary))
         .child(text("Roles").font(theme::title()).color(p.text))
         .child(el().grow(1.0))
         .child(
@@ -72,11 +71,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .on_press(move |s: &mut Esploro| s.refresh_roles(tab_id)),
         )
         .child(
-            primary_button(
-                ui,
-                format!("roles-new-{tab_id}"),
-                if view.creating { "Close" } else { "New Role" },
-            )
+            (if view.creating {
+                ghost_button(ui, format!("roles-new-{tab_id}"), "Close")
+            } else {
+                primary_button(ui, format!("roles-new-{tab_id}"), "New Role")
+            })
             .on_press(move |s: &mut Esploro| {
                 if let Some(r) = roles_for_mut(s, tab_id) {
                     r.creating = !r.creating;
@@ -129,8 +128,10 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .radius(6.0)
             .fill(p.control)
             .border(1.0, Color::TRANSPARENT)
-            .focus_border(p.accent.alpha(0.5))
-            .w(200.0)
+            .focus_border(p.accent)
+            .grow(1.0)
+            .min_w(100.0)
+            .max_w(220.0)
             .on_edit(move |s: &mut Esploro| &mut roles_for_mut(s, tab_id).unwrap().new_name);
         let password = text_input(&view.new_password, theme::body())
             .key(format!("role-new-password-{tab_id}"))
@@ -143,11 +144,20 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .radius(6.0)
             .fill(p.control)
             .border(1.0, Color::TRANSPARENT)
-            .focus_border(p.accent.alpha(0.5))
-            .w(200.0)
+            .focus_border(p.accent)
+            .grow(1.0)
+            .min_w(100.0)
+            .max_w(220.0)
             .on_edit(move |s: &mut Esploro| &mut roles_for_mut(s, tab_id).unwrap().new_password);
         let login_on = view.new_login;
-        let login_btn = el()
+        let track = row()
+            .size(28.0, 16.0)
+            .px(2.0)
+            .radius(8.0)
+            .center_y()
+            .fill(if login_on { p.accent } else { p.selected });
+        let track = if login_on { track.justify_end() } else { track };
+        let login_btn = row()
             .key(format!("role-new-login-{tab_id}"))
             .role("switch")
             .label("Can login")
@@ -168,27 +178,20 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 }
             })
             .child(
-                row()
-                    .w(26.0)
-                    .h(14.0)
-                    .px(2.0)
-                    .radius(7.0)
-                    .center_y()
-                    .fill(if login_on { p.accent } else { p.selected })
-                    .child(el().size(10.0, 10.0).radius(5.0).fill(if login_on {
-                        p.inverse
-                    } else {
-                        p.text_secondary
-                    })),
+                track.child(el().size(12.0, 12.0).radius(6.0).fill(if login_on {
+                    p.inverse
+                } else {
+                    p.text_secondary
+                })),
             )
             .child(text("Can login").font(theme::body()).color(p.text));
         body = body.child(
             row()
                 .key(format!("role-create-{tab_id}"))
                 .w_full()
-                .px(12.0)
-                .py(10.0)
-                .gap(10.0)
+                .px(16.0)
+                .py(8.0)
+                .gap(8.0)
                 .center_y()
                 .fill(p.sidebar)
                 .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
@@ -226,7 +229,6 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .padding(8.0)
         .fill(p.sidebar)
         .scroll(rune::ScrollSpec::default())
-        .scroll_bar(&ui.kit)
         .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator);
 
     if view.loading {
@@ -259,22 +261,14 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .w_full()
                 .h(32.0)
                 .px(8.0)
-                .gap(7.0)
+                .gap(8.0)
                 .center_y()
                 .radius(6.0)
                 .fill(if selected {
-                    p.selected
+                    p.accent_subtle
                 } else {
                     Color::TRANSPARENT
                 })
-                .border_sides(
-                    [2.0, 0.0, 0.0, 0.0],
-                    if selected {
-                        p.accent
-                    } else {
-                        Color::TRANSPARENT
-                    },
-                )
                 .hover_fill(p.hover)
                 .on_press(move |s: &mut Esploro| s.select_role(tab_id, name.clone()))
                 .child(icon_el(
@@ -293,7 +287,15 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .grow(1.0)
                         .truncate(),
                 )
-                .child(text(meta).font(theme::label()).color(p.text_tertiary)),
+                .child(
+                    text(meta)
+                        .font(theme::label())
+                        .color(p.text_secondary)
+                        .px(6.0)
+                        .py(4.0)
+                        .radius(4.0)
+                        .fill(p.bg),
+                ),
         );
     }
 
@@ -302,10 +304,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .padding(20.0)
-        .gap(14.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar(&ui.kit);
+        .padding(16.0)
+        .gap(16.0)
+        .scroll(rune::ScrollSpec::default());
 
     if let Some(selected) = &view.selected {
         if let Some(role) = view.roles.iter().find(|r| &r.name == selected) {
@@ -313,7 +314,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                 .child(
                     row()
                         .w_full()
-                        .gap(10.0)
+                        .gap(8.0)
                         .center_y()
                         .child(
                             el().size(34.0, 34.0)
@@ -326,10 +327,12 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .child(
                             col()
                                 .grow(1.0)
-                                .gap(1.0)
+                                .min_w(0.0)
+                                .gap(4.0)
                                 .child(
                                     text(role.name.clone())
-                                        .font(rune::TextStyle::new(17.0, 600.0))
+                                        .wrap()
+                                        .font(theme::page_title())
                                         .color(p.text),
                                 )
                                 .child(
@@ -451,11 +454,15 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .center_y()
                         .child(
                             text(format!("SCHEMA {}", grant.schema))
+                                .shrink()
+                                .wrap()
                                 .font(theme::mono(12.0))
                                 .color(p.type_color),
                         )
                         .child(
                             text(grant.privileges.join(", "))
+                                .shrink()
+                                .wrap()
                                 .font(theme::label())
                                 .color(p.text_secondary),
                         ),
@@ -469,11 +476,15 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .center_y()
                         .child(
                             text(format!("{}.{}", grant.schema, grant.table))
+                                .shrink()
+                                .wrap()
                                 .font(theme::mono(12.0))
                                 .color(p.string),
                         )
                         .child(
                             text(grant.privileges.join(", "))
+                                .shrink()
+                                .wrap()
                                 .font(theme::label())
                                 .color(p.text_secondary),
                         ),
@@ -506,8 +517,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .w_full()
             .grow(1.0)
             .min_h(0.0)
-            .child(list)
-            .child(detail),
+            .child(list.scroll_bar(&ui.kit))
+            .child(detail.scroll_bar(&ui.kit)),
     );
 
     col()

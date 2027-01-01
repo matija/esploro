@@ -11,7 +11,7 @@ use crate::ui::Ui;
 use crate::{Esploro, RowSelect};
 
 pub const ROW_H: f32 = 26.0;
-pub const HEAD_H: f32 = 28.0;
+pub const HEAD_H: f32 = 32.0;
 pub const GUTTER_W: f32 = 42.0;
 
 pub fn column_width(column: &ResultColumn) -> f32 {
@@ -98,15 +98,14 @@ fn enum_color(p: Palette, value: &str) -> Color {
     colors[hash % colors.len()]
 }
 
-fn badge(_p: Palette, label: &str, color: Color) -> El {
+fn badge(label: &str, color: Color) -> El {
     row()
-        .h(16.0)
-        .px(5.0)
+        .h(18.0)
+        .px(6.0)
         .center_y()
-        .radius(3.0)
-        .fill(color.alpha(0.14))
-        .border(1.0, color.alpha(0.28))
-        .child(text(label).font(theme::mono_medium(10.0)).color(color))
+        .radius(4.0)
+        .fill(color.alpha(0.10))
+        .child(text(label).font(theme::mono_medium(11.0)).color(color))
 }
 
 fn cell_content(p: Palette, column: &ResultColumn, cell: &CellValue) -> El {
@@ -128,7 +127,7 @@ fn cell_content(p: Palette, column: &ResultColumn, cell: &CellValue) -> El {
         CellValue::Text(v) => {
             if column.is_enum {
                 let color = enum_color(p, v);
-                badge(p, v, color)
+                badge(v, color)
             } else {
                 text(v.clone()).font(font).color(p.text).truncate()
             }
@@ -249,7 +248,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
         .key(format!("{prefix}-header"))
         .w(total)
         .h(HEAD_H)
-        .fill(p.bg)
+        .fill(p.inset)
         .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator)
         .sticky_top(0.0)
         .child(
@@ -257,7 +256,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
                 .w(GUTTER_W)
                 .h(HEAD_H)
                 .sticky_left(0.0)
-                .fill(p.bg)
+                .fill(p.inset)
                 .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator),
         );
 
@@ -273,7 +272,7 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
             .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator)
             .clip_soft(0.0);
         if column.is_primary_key {
-            head = head.child(icon_el(Icon::Key, 11.0, p.warning));
+            head = head.child(icon_el(Icon::Key, 14.0, p.warning));
         }
         if sort_col.as_deref() == Some(column.name.as_str()) {
             head = head.child(icon_el(Icon::ChevronDown, 10.0, p.accent));
@@ -281,12 +280,14 @@ pub fn view(s: &Esploro, ui: &Ui, target: crate::GridTarget, prefix: &str) -> El
         head = head
             .child(
                 text(column.name.clone())
+                    .shrink()
+                    .help(column.name.clone())
                     .font(theme::label())
                     .color(p.text)
                     .truncate(),
             )
             .child(el().grow(1.0))
-            .child(badge(p, short_type(&column.data_type), theme_color));
+            .child(badge(short_type(&column.data_type), theme_color));
         if matches!(target, crate::GridTarget::Table(_)) {
             let name = column.name.clone();
             head = head.cursor(Cursor::Pointer).hover_fill(p.hover).on_press(
@@ -382,6 +383,7 @@ fn row_view(
         .key(format!("{prefix}-row-{row_index}"))
         .w(total)
         .h(ROW_H)
+        .border_sides([0.0, 0.0, hair, 0.0], p.border_subtle)
         .fill(if row_selected {
             p.accent.alpha(if p.dark { 0.16 } else { 0.10 })
         } else {
@@ -398,11 +400,11 @@ fn row_view(
         .center_y()
         .sticky_left(0.0)
         .fill(if row_selected {
-            p.accent.alpha(if p.dark { 0.22 } else { 0.16 })
+            p.accent_subtle
         } else {
-            p.bg
+            p.inset
         })
-        .border_sides([0.0, hair, 0.0, 0.0], p.separator);
+        .border_sides([0.0, hair, hair, 0.0], p.separator);
     if matches!(target, crate::GridTarget::Table(_)) {
         gutter = gutter
             .role("button")
@@ -456,7 +458,6 @@ fn row_view(
             .px(10.0)
             .center_y()
             .clip_soft(0.0)
-            .border_sides([0.0, hair, 0.0, 0.0], p.border_subtle)
             .fill(if is_selected {
                 p.accent.alpha(0.16)
             } else {
@@ -503,6 +504,9 @@ fn row_view(
             }
         } else {
             if let Some(cell) = cell {
+                if matches!(cell, CellValue::Int(_) | CellValue::Float(_)) {
+                    cell_el = cell_el.justify_end();
+                }
                 cell_el = cell_el.child(cell_content(*p, column, cell));
             }
             cell_el = cell_el

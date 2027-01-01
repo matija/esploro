@@ -1,7 +1,7 @@
 use crate::grid_ui;
 use crate::icons::{Icon, icon_el};
 use crate::theme;
-use crate::ui::{Ui, ghost_button, primary_button};
+use crate::ui::{Ui, ghost_button, run_button};
 use crate::{Esploro, GridTarget, QueryView};
 use rune::{Align, Color, Cx, El, Tx, col, el, row, text, text_input};
 use rune_kit::{CodeEditor, ScrollBar};
@@ -20,7 +20,7 @@ fn query_for_mut(s: &mut Esploro, tab_id: u64) -> Option<&mut QueryView> {
         .and_then(|t| t.query_mut())
 }
 
-pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
+pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, cx: &mut Cx<Esploro>) -> El {
     let p = ui.p;
     let Some(query) = query_for(s, tab_id) else {
         return col();
@@ -32,27 +32,21 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .placeholder("Query name", p.text_tertiary)
         .align_y(Align::Center)
         .color(p.text)
-        .h(28.0)
-        .px(9.0)
+        .h(32.0)
+        .px(12.0)
         .radius(8.0)
         .fill(p.control)
         .border(1.0, Color::TRANSPARENT)
-        .focus_border(p.accent.alpha(0.4))
+        .focus_border(p.accent)
         .w(180.0)
         .on_edit(move |s: &mut Esploro| &mut query_for_mut(s, tab_id).unwrap().name_input);
 
-    let toolbar = row()
-        .key(format!("query-toolbar-{tab_id}"))
-        .w_full()
-        .h(42.0)
-        .px(12.0)
-        .gap(8.0)
-        .center_y()
-        .fill(p.bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-        .child(icon_el(Icon::Terminal, 14.0, p.text_secondary))
+    let toolbar = crate::ui::workspace_toolbar(ui, format!("query-toolbar-{tab_id}"))
+        .child(icon_el(Icon::Terminal, 16.0, p.text_secondary))
         .child(
             text(query.title.clone())
+                .shrink()
+                .help(query.title.clone())
                 .font(theme::title())
                 .color(p.text)
                 .truncate(),
@@ -75,16 +69,13 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             ),
         )
         .child(
-            primary_button(
-                ui,
-                format!("query-run-{tab_id}"),
-                if query.running { "Running…" } else { "Run" },
-            )
-            .on_press(move |s: &mut Esploro| {
-                if query_for(s, tab_id).is_some_and(|q| !q.running) {
-                    s.run_query(tab_id);
-                }
-            }),
+            run_button(ui, format!("query-run-{tab_id}"), query.running).on_press(
+                move |s: &mut Esploro| {
+                    if query_for(s, tab_id).is_some_and(|q| !q.running) {
+                        s.run_query(tab_id);
+                    }
+                },
+            ),
         );
 
     let editor = CodeEditor::new(&query.sql)
@@ -95,7 +86,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .line_numbers(true)
         .highlight_active_line(true)
         .wrap(s.prefs.editor.word_wrap)
-        .height(240.0)
+        .height((cx.window_size().1 * 0.32).clamp(160.0, 240.0))
         .on_edit(move |s: &mut Esploro| &mut query_for_mut(s, tab_id).unwrap().sql)
         .on_submit(move |s: &mut Esploro, _tx: &mut Tx| {
             if query_for(s, tab_id).is_some_and(|q| !q.running) {
@@ -178,17 +169,16 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .w_full()
         .grow(1.0)
         .min_h(0.0)
-        .gap(12.0)
-        .padding(12.0)
-        .scroll(rune::ScrollSpec::default())
-        .scroll_bar(&ui.kit);
+        .scroll(rune::ScrollSpec::default());
 
     for (index, result_view) in query.results.iter().enumerate() {
         let result = &result_view.result;
         let mut header = row()
             .w_full()
-            .h(24.0)
+            .h(40.0)
+            .px(16.0)
             .gap(8.0)
+            .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator)
             .center_y()
             .child(
                 text(format!("Result {}", index + 1))
@@ -211,7 +201,11 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             header = header.child(
                 text(format!("{} rows", result.rows.len()))
                     .font(theme::label())
-                    .color(p.text_secondary),
+                    .color(p.text)
+                    .px(6.0)
+                    .py(4.0)
+                    .radius(4.0)
+                    .fill(p.control),
             );
         }
         results = results.child(header);
@@ -256,5 +250,5 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         }
     }
 
-    body.child(results)
+    body.child(results.scroll_bar(&ui.kit))
 }

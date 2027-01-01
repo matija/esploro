@@ -12,6 +12,7 @@ pub enum Icon {
     Search,
     Plus,
     Settings,
+    Sidebar,
     ChevronRight,
     ChevronLeft,
     ChevronDown,
@@ -53,8 +54,9 @@ fn path(icon: Icon) -> &'static str {
         Icon::Column => "M3 4h10 M3 8h10 M3 12h6",
         Icon::Search => "M7 12A5 5 0 1 0 7 2a5 5 0 0 0 0 10z M10.8 10.8L14 14",
         Icon::Plus => "M8 3v10 M3 8h10",
+        Icon::Sidebar => "M2 3h12v10H2z M6 3v10",
         Icon::Settings => {
-            "M10 8a2 2 0 1 1-4 0 2 2 0 0 1 4 0z M8 2v2 M8 12v2 M2 8h2 M12 8h2 M3.8 3.8l1.4 1.4 M10.8 10.8l1.4 1.4 M12.2 3.8l-1.4 1.4 M5.2 10.8l-1.4 1.4"
+            "M6.5 2h3l.4 1.6 1.1.6 1.6-.4 1.5 2.6L13 7.5v1l1.1 1.1-1.5 2.6-1.6-.4-1.1.6L9.5 14h-3l-.4-1.6-1.1-.6-1.6.4-1.5-2.6L3 8.5v-1L1.9 6.4l1.5-2.6 1.6.4 1.1-.6z M10 8a2 2 0 1 1-4 0 2 2 0 1 1 4 0z"
         }
         Icon::ChevronRight => "M6 4l4 4-4 4",
         Icon::ChevronLeft => "M10 4L6 8l4 4",

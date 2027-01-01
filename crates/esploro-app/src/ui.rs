@@ -8,7 +8,8 @@ use rune::{
 };
 use rune_kit::{Kit, Menu, ScrollBar};
 
-pub const BAR_H: f32 = 44.0;
+pub const BAR_H: f32 = 48.0;
+const SIDEBAR_W: f32 = 260.0;
 
 pub struct Ui {
     pub dark: bool,
@@ -31,14 +32,6 @@ impl Ui {
             kit: theme::kit(dark),
         }
     }
-}
-
-pub fn on_fill(p: Palette) -> Color {
-    p.accent.alpha(0.13)
-}
-
-pub fn selected_fill(p: Palette) -> Color {
-    p.accent.alpha(if p.dark { 0.28 } else { 0.18 })
 }
 
 pub fn poll(_s: &mut Esploro, _now: f64, _tx: &mut Tx) -> bool {
@@ -124,7 +117,7 @@ pub fn button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
         .h(28.0)
         .px(10.0)
         .center()
-        .radius(7.0)
+        .radius(6.0)
         .fill(p.control)
         .hover_fill(p.hover)
         .press_fill(p.selected)
@@ -133,10 +126,22 @@ pub fn button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
 }
 
 pub fn primary_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
-    let label = label.into();
+    primary_action(ui, key, label.into(), None)
+}
+
+pub fn run_button(ui: &Ui, key: String, running: bool) -> El {
+    let label = if running { "Running…" } else { "Run" };
+    primary_action(ui, key, label.into(), Some(Icon::Play))
+        .h(32.0)
+        .disabled(running)
+        .opacity(if running { 0.65 } else { 1.0 })
+}
+
+fn primary_action(ui: &Ui, key: impl Into<String>, label: String, icon: Option<Icon>) -> El {
     let key = key.into();
     let p = ui.p;
-    el().key(key)
+    let mut button = row()
+        .key(key)
         .role("button")
         .label(label.clone())
         .help(label.clone())
@@ -146,12 +151,27 @@ pub fn primary_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>)
         .h(28.0)
         .px(12.0)
         .center()
-        .radius(7.0)
+        .radius(6.0)
         .fill(p.accent)
         .hover_fill(p.accent_hover)
         .press_fill(p.accent_hover)
-        .press_scale(0.96)
-        .child(text(label).font(theme::label()).color(p.inverse))
+        .press_scale(0.96);
+    if let Some(icon) = icon {
+        button = button.gap(6.0).child(icon_el(icon, 14.0, p.inverse));
+    }
+    button.child(text(label).font(theme::label()).color(p.inverse))
+}
+
+pub fn workspace_toolbar(ui: &Ui, key: String) -> El {
+    row()
+        .key(key)
+        .w_full()
+        .h(48.0)
+        .px(16.0)
+        .gap(8.0)
+        .center_y()
+        .fill(ui.p.bg)
+        .border_sides([0.0, 0.0, ui.hair, 0.0], ui.p.separator)
 }
 
 pub fn ghost_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -> El {
@@ -166,9 +186,9 @@ pub fn ghost_button(ui: &Ui, key: impl Into<String>, label: impl Into<String>) -
         .press_on_return()
         .cursor(Cursor::Pointer)
         .h(28.0)
-        .px(9.0)
+        .px(8.0)
         .center()
-        .radius(7.0)
+        .radius(6.0)
         .hover_fill(p.hover)
         .press_fill(p.selected)
         .press_scale(0.97)
@@ -186,11 +206,11 @@ pub fn icon_button(ui: &Ui, key: impl Into<String>, label: &str, icon: Icon) -> 
         .cursor(Cursor::Pointer)
         .size(28.0, 28.0)
         .center()
-        .radius(7.0)
+        .radius(6.0)
         .hover_fill(p.hover)
         .press_fill(p.selected)
         .press_scale(0.94)
-        .child(icon_el(icon, 15.0, p.text_secondary))
+        .child(icon_el(icon, 17.0, p.text_secondary))
 }
 
 pub fn view(s: &Esploro, cx: &mut Cx<Esploro>) -> El {
@@ -257,7 +277,7 @@ fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
         .key("topbar")
         .w_full()
         .h(BAR_H)
-        .fill(p.sidebar)
+        .fill(p.bg)
         .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator);
     if s.sidebar {
         bar = bar.child(sidebar_titlebar(s, ui, lights));
@@ -267,28 +287,25 @@ fn topbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
 
 fn sidebar_titlebar(_s: &Esploro, ui: &Ui, lights: f32) -> El {
     let p = ui.p;
-    let mut header = row()
+    row()
         .key("topbar-left")
-        .w(260.0)
+        .w(SIDEBAR_W)
         .h_full()
+        .fill(p.sidebar)
+        .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator)
         .window_drag()
         .items_center()
-        .pl(if lights > 0.0 { lights + 8.0 } else { 14.0 })
-        .pr(8.0)
-        .gap(2.0);
-    if lights > 0.0 {
-        header = header.child(el().grow(1.0));
-    } else {
-        header = header.child(
+        .pl(if lights > 0.0 { lights + 8.0 } else { 16.0 })
+        .pr(12.0)
+        .gap(4.0)
+        .child(
             text("Esploro")
                 .font(theme::bar_title())
-                .color(p.text_secondary)
+                .color(p.text)
                 .grow(1.0),
-        );
-    }
-    header
+        )
         .child(
-            icon_button(ui, "top-sidebar", "Hide sidebar", Icon::Layers)
+            icon_button(ui, "top-sidebar", "Hide sidebar", Icon::Sidebar)
                 .on_press(|s: &mut Esploro| s.sidebar = false),
         )
         .child(
@@ -308,9 +325,9 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
         .focusable(true)
         .press_on_return()
         .cursor(Cursor::Pointer)
-        .w(240.0)
-        .h(28.0)
-        .px(9.0)
+        .w(264.0)
+        .h(32.0)
+        .px(8.0)
         .gap(6.0)
         .center_y()
         .radius(8.0)
@@ -322,7 +339,7 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
             s.palette_pick = 0;
             s.palette = Some(rune::TextEdit::default());
         })
-        .child(icon_el(Icon::Search, 13.0, p.text_tertiary))
+        .child(icon_el(Icon::Search, 15.0, p.text_tertiary))
         .child(
             text("Search or run a command…")
                 .font(theme::body())
@@ -331,42 +348,35 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
                 .truncate(),
         )
         .child(
-            text("⌘K")
-                .font(theme::mono(11.0))
-                .color(p.text_tertiary.alpha(0.75)),
+            el().px(6.0)
+                .h(20.0)
+                .center()
+                .radius(4.0)
+                .fill(p.bg)
+                .child(text("⌘K").font(theme::label()).color(p.text_secondary)),
         );
 
-    let session_pill = if let Some(session) = &s.session {
-        row()
-            .key("top-session")
-            .h(24.0)
-            .px(9.0)
-            .gap(6.0)
-            .center_y()
-            .radius(12.0)
-            .fill(p.control)
-            .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
-            .child(
-                text(session.label.clone())
-                    .font(theme::label())
-                    .color(p.text_secondary),
-            )
-    } else {
-        row()
-            .key("top-session")
-            .h(24.0)
-            .px(9.0)
-            .gap(6.0)
-            .center_y()
-            .radius(12.0)
-            .fill(p.control)
-            .child(el().size(6.0, 6.0).radius(3.0).fill(p.text_tertiary))
-            .child(
-                text("No connection")
-                    .font(theme::label())
-                    .color(p.text_secondary),
-            )
-    };
+    let (label, color) = s
+        .session
+        .as_ref()
+        .map_or(("No connection", p.text_secondary), |session| {
+            (session.label.as_str(), p.success)
+        });
+    let session = row()
+        .key("top-session")
+        .min_w(0.0)
+        .shrink()
+        .gap(8.0)
+        .center_y()
+        .help(label.to_owned())
+        .child(icon_el(Icon::Database, 17.0, color))
+        .child(
+            text(label.to_owned())
+                .font(theme::body_medium())
+                .color(p.text)
+                .shrink()
+                .truncate(),
+        );
 
     let mut row_el = row()
         .key("topbar-right")
@@ -375,21 +385,22 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .px(10.0)
-        .gap(4.0)
+        .px(16.0)
+        .gap(8.0)
         .center_y()
-        .justify_end()
         .window_drag();
     if lights > 0.0 && !s.sidebar {
         row_el = row_el.pl(lights + 8.0);
     }
     if !s.sidebar {
         row_el = row_el.child(
-            icon_button(ui, "top-sidebar", "Show sidebar", Icon::Layers)
+            icon_button(ui, "top-sidebar", "Show sidebar", Icon::Sidebar)
                 .on_press(|s: &mut Esploro| s.sidebar = true),
         );
     }
     row_el
+        .child(session)
+        .child(el().grow(1.0))
         .child(search)
         .child(el().size(ui.hair, 18.0).fill(p.separator))
         .child(
@@ -405,7 +416,7 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
                 } else {
                     "Switch to dark theme"
                 },
-                Icon::Settings,
+                if dark_now { Icon::Sun } else { Icon::Moon },
             )
             .on_press(move |s: &mut Esploro| {
                 let next = if dark_now {
@@ -418,14 +429,13 @@ fn toolbar(s: &Esploro, ui: &Ui, lights: f32) -> El {
             }),
         )
         .child(
-            icon_button(ui, "top-open-settings", "Settings", Icon::Grid).on_press(
+            icon_button(ui, "top-open-settings", "Settings", Icon::Settings).on_press(
                 |s: &mut Esploro| {
                     s.settings_section = SettingsSection::Appearance;
                     s.open_settings();
                 },
             ),
         )
-        .child(session_pill)
 }
 
 fn matches(needle: &str, text: &str) -> bool {
@@ -437,16 +447,17 @@ fn sidebar_search(s: &Esploro, ui: &Ui) -> El {
     let query = &s.sidebar_search;
     let mut field = row()
         .key("sidebar-search-field")
-        .mx(10.0)
-        .mt(6.0)
-        .mb(6.0)
-        .h(30.0)
+        .mx(12.0)
+        .my(8.0)
+        .h(32.0)
         .px(8.0)
         .gap(6.0)
         .items_center()
         .radius(8.0)
-        .fill(p.control)
-        .child(icon_el(Icon::Search, 13.0, p.text_secondary))
+        .fill(p.bg)
+        .border(1.0, p.separator)
+        .focus_within_ring(2.0, 0.0, p.accent)
+        .child(icon_el(Icon::Search, 15.0, p.text_secondary))
         .child(
             text_input(query, theme::body())
                 .key("sidebar-search")
@@ -490,7 +501,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
     let mut any_match = false;
     let mut panel = col()
         .key("sidebar")
-        .w(260.0)
+        .w(SIDEBAR_W)
         .h_full()
         .fill(p.sidebar)
         .border_sides([0.0, ui.hair, 0.0, 0.0], p.separator);
@@ -501,7 +512,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
         .grow(1.0)
         .min_h(0.0)
         .scroll(rune::ScrollSpec::default())
-        .px(6.0)
+        .px(8.0)
         .py(4.0);
 
     let demo_profile = crate::demo::DemoDb::profile();
@@ -535,15 +546,15 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
             row()
                 .key("section-connections")
                 .w_full()
-                .h(28.0)
-                .px(6.0)
+                .h(32.0)
+                .px(8.0)
                 .gap(4.0)
                 .center_y()
                 .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
                 .child(
                     text("Connections")
-                        .font(theme::label())
-                        .color(p.text_secondary)
+                        .font(theme::row_title())
+                        .color(p.text)
                         .grow(1.0),
                 )
                 .child(
@@ -608,20 +619,20 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                     })
             });
         if tree_visible {
-            scroll = scroll.child(el().w_full().h(ui.hair).my(6.0).fill(p.separator));
+            scroll = scroll.child(el().w_full().h(ui.hair).my(8.0).fill(p.separator));
             scroll = scroll.child(
                 row()
                     .key("section-schema")
                     .w_full()
-                    .h(28.0)
-                    .px(6.0)
+                    .h(32.0)
+                    .px(8.0)
                     .gap(4.0)
                     .center_y()
                     .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
                     .child(
                         text(session.database.clone())
-                            .font(theme::label())
-                            .color(p.text_secondary)
+                            .font(theme::row_title())
+                            .color(p.text)
                             .grow(1.0)
                             .truncate(),
                     )
@@ -692,9 +703,9 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                     .press_on_return()
                     .cursor(Cursor::Pointer)
                     .w_full()
-                    .h(24.0)
+                    .h(26.0)
                     .px(8.0)
-                    .gap(5.0)
+                    .gap(6.0)
                     .center_y()
                     .radius(5.0)
                     .hover_fill(p.hover)
@@ -708,7 +719,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                         10.0,
                         p.text_tertiary,
                     ))
-                    .child(icon_el(Icon::Layers, 12.0, p.keyword))
+                    .child(icon_el(Icon::Layers, 14.0, p.keyword))
                     .child(
                         text(schema.clone())
                             .font(theme::body())
@@ -738,13 +749,13 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                             let cols_open = s.tree.expanded.contains(&col_key);
                             let cols_loading = s.tree.loading.contains(&col_key);
                             let table_matched = matches(&needle, &table_name);
-                            let row_fill = if s
+                            let active = s
                                 .tabs
                                 .get(s.active)
                                 .and_then(|t| t.table())
-                                .is_some_and(|v| v.schema == *schema && v.table == table_name)
-                            {
-                                selected_fill(p)
+                                .is_some_and(|v| v.schema == *schema && v.table == table_name);
+                            let row_fill = if active {
+                                p.accent_subtle
                             } else {
                                 Color::TRANSPARENT
                             };
@@ -753,13 +764,13 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                             let mut table_row = row()
                                 .key(format!("tree-table-{schema}-{}", table.name))
                                 .w_full()
-                                .h(24.0)
+                                .h(26.0)
                                 .px(8.0)
                                 .gap(4.0)
                                 .center_y()
                                 .radius(6.0)
                                 .fill(row_fill)
-                                .hover_fill(p.hover)
+                                .hover_fill(if active { row_fill } else { p.hover })
                                 .on_secondary_press(
                                     move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
                                         let schema = menu_schema.clone();
@@ -815,17 +826,25 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                     .focusable(true)
                                     .press_on_return()
                                     .cursor(Cursor::Pointer)
-                                    .h(24.0)
+                                    .h(26.0)
                                     .grow(1.0)
-                                    .gap(5.0)
+                                    .gap(6.0)
                                     .center_y()
                                     .on_press(move |s: &mut Esploro| {
                                         s.open_table(schema3.clone(), tname.clone())
                                     })
-                                    .child(icon_el(Icon::Table, 12.0, p.string))
+                                    .child(icon_el(
+                                        Icon::Table,
+                                        14.0,
+                                        if active { p.accent } else { p.text_secondary },
+                                    ))
                                     .child(
                                         text(table.name.clone())
-                                            .font(theme::body())
+                                            .font(if active {
+                                                theme::body_medium()
+                                            } else {
+                                                theme::body()
+                                            })
                                             .color(p.text)
                                             .grow(1.0)
                                             .truncate(),
@@ -837,7 +856,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                                 .map(|n| n.to_string())
                                                 .unwrap_or_default(),
                                         )
-                                        .font(theme::mono(10.0))
+                                        .font(theme::mono_data(11.0))
                                         .color(p.text_tertiary),
                                     ),
                             );
@@ -867,7 +886,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                             .w_full()
                                             .h(22.0)
                                             .px(36.0)
-                                            .gap(5.0)
+                                            .gap(6.0)
                                             .center_y()
                                             .child(icon_el(
                                                 if column.is_primary_key {
@@ -887,7 +906,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                             )
                                             .child(
                                                 text(column.data_type.clone())
-                                                    .font(theme::mono(9.5))
+                                                    .font(theme::mono(10.0))
                                                     .color(p.text_tertiary),
                                             ),
                                     );
@@ -915,9 +934,10 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                 .press_on_return()
                                 .cursor(Cursor::Pointer)
                                 .w_full()
-                                .h(24.0)
-                                .px(22.0)
-                                .gap(5.0)
+                                .h(26.0)
+                                .pl(28.0)
+                                .pr(8.0)
+                                .gap(6.0)
                                 .center_y()
                                 .radius(6.0)
                                 .hover_fill(p.hover)
@@ -944,7 +964,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                         );
                                     },
                                 )
-                                .child(icon_el(Icon::View, 12.0, p.number))
+                                .child(icon_el(Icon::View, 14.0, p.number))
                                 .child(
                                     text(view.clone())
                                         .font(theme::body())
@@ -965,9 +985,10 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                 scroll = scroll.child(
                                     row()
                                         .w_full()
-                                        .h(24.0)
-                                        .px(22.0)
-                                        .gap(5.0)
+                                        .h(26.0)
+                                        .pl(28.0)
+                                        .pr(8.0)
+                                        .gap(6.0)
                                         .center_y()
                                         .child(icon_el(Icon::Sequence, 12.0, p.enum_color))
                                         .child(text(seq.clone()).font(theme::body()).color(p.text)),
@@ -985,9 +1006,10 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                 scroll = scroll.child(
                                     row()
                                         .w_full()
-                                        .h(24.0)
-                                        .px(22.0)
-                                        .gap(5.0)
+                                        .h(26.0)
+                                        .pl(28.0)
+                                        .pr(8.0)
+                                        .gap(6.0)
                                         .center_y()
                                         .child(icon_el(Icon::Function, 12.0, p.type_color))
                                         .child(
@@ -997,7 +1019,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                                         )
                                         .child(
                                             text(fun.result_type.clone())
-                                                .font(theme::mono(10.0))
+                                                .font(theme::mono_data(11.0))
                                                 .color(p.text_tertiary),
                                         ),
                                 );
@@ -1024,19 +1046,19 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
         .collect();
     if !saved.is_empty() {
         any_match = true;
-        scroll = scroll.child(el().w_full().h(ui.hair).my(6.0).fill(p.separator));
+        scroll = scroll.child(el().w_full().h(ui.hair).my(8.0).fill(p.separator));
         scroll = scroll.child(
             row()
                 .w_full()
-                .h(28.0)
-                .px(6.0)
+                .h(32.0)
+                .px(8.0)
                 .gap(4.0)
                 .center_y()
                 .child(icon_el(Icon::ChevronDown, 10.0, p.text_secondary))
                 .child(
                     text("Saved queries")
-                        .font(theme::label())
-                        .color(p.text_secondary)
+                        .font(theme::row_title())
+                        .color(p.text)
                         .grow(1.0),
                 ),
         );
@@ -1050,7 +1072,7 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                 row()
                     .key(format!("saved-{}", q.id))
                     .w_full()
-                    .h(24.0)
+                    .h(26.0)
                     .px(8.0)
                     .gap(4.0)
                     .center_y()
@@ -1064,8 +1086,8 @@ fn sidebar(s: &Esploro, ui: &Ui) -> El {
                             .press_on_return()
                             .cursor(Cursor::Pointer)
                             .grow(1.0)
-                            .h(24.0)
-                            .gap(5.0)
+                            .h(26.0)
+                            .gap(6.0)
                             .center_y()
                             .on_press(move |s: &mut Esploro| {
                                 s.open_query_tab(open_name.clone(), Some(&sql), Some(id.clone()));
@@ -1155,9 +1177,10 @@ fn group_row(ui: &Ui, label: &str, count: usize) -> El {
     let p = ui.p;
     row()
         .w_full()
-        .h(24.0)
-        .px(22.0)
-        .gap(5.0)
+        .h(26.0)
+        .pl(28.0)
+        .pr(8.0)
+        .gap(6.0)
         .center_y()
         .child(
             text(label.to_string())
@@ -1167,7 +1190,7 @@ fn group_row(ui: &Ui, label: &str, count: usize) -> El {
         )
         .child(
             text(count.to_string())
-                .font(theme::mono(10.0))
+                .font(theme::mono_data(11.0))
                 .color(p.text_tertiary),
         )
 }
@@ -1293,15 +1316,19 @@ fn connection_row(
         .key(format!("conn-{}", profile.id))
         .w_full()
         .px(8.0)
-        .py(5.0)
-        .gap(7.0)
+        .py(8.0)
+        .gap(8.0)
         .center_y()
         .radius(8.0)
-        .fill(if connected {
-            selected_fill(p)
-        } else {
-            Color::TRANSPARENT
-        })
+        .fill(if connected { p.bg } else { Color::TRANSPARENT })
+        .border(
+            1.0,
+            if connected {
+                p.separator
+            } else {
+                Color::TRANSPARENT
+            },
+        )
         .hover_fill(p.hover)
         .on_secondary_press(move |_s: &mut Esploro, at: PointerPress, tx: &mut Tx| {
             let id = menu_id.clone();
@@ -1345,7 +1372,7 @@ fn connection_row(
             col()
                 .grow(1.0)
                 .shrink()
-                .gap(0.0)
+                .gap(2.0)
                 .child(
                     text(profile.display_name.clone())
                         .font(theme::row_title())
@@ -1354,7 +1381,7 @@ fn connection_row(
                 )
                 .child(
                     text(meta.to_string())
-                        .font(theme::label())
+                        .font(theme::body_small())
                         .color(p.text_secondary)
                         .truncate(),
                 ),
@@ -1367,12 +1394,12 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
     let mut bar = row()
         .key("tabbar")
         .w_full()
-        .h(34.0)
-        .px(8.0)
-        .pt(5.0)
-        .gap(2.0)
-        .items_end()
-        .fill(p.sidebar)
+        .h(40.0)
+        .px(12.0)
+        .gap(4.0)
+        .scroll_x()
+        .center_y()
+        .fill(p.bg)
         .border_sides([0.0, 0.0, ui.hair, 0.0], p.separator);
     for (index, tab) in s.tabs.iter().enumerate() {
         let active = index == s.active;
@@ -1389,16 +1416,21 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
             .key(format!("tab-{id}"))
             .role("tab")
             .label(title.clone())
+            .help(title.clone())
             .focusable(true)
             .focus_on_press()
             .cursor(Cursor::Pointer)
             .h(28.0)
-            .px(10.0)
+            .px(8.0)
             .gap(6.0)
             .center_y()
-            .radius(7.0)
-            .fill(if active { p.bg } else { Color::TRANSPARENT })
-            .hover_fill(if active { p.bg } else { p.control })
+            .radius(6.0)
+            .fill(if active {
+                p.control
+            } else {
+                Color::TRANSPARENT
+            })
+            .hover_fill(if active { p.control } else { p.hover })
             .on_press(move |s: &mut Esploro, _tx: &mut Tx| {
                 if let Some(pos) = s.tabs.iter().position(|t| t.id == id) {
                     s.active = pos;
@@ -1421,18 +1453,18 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
         if let Some(icon) = icon {
             item = item.child(icon_el(
                 icon,
-                11.0,
-                if active {
-                    p.text_secondary
-                } else {
-                    p.text_tertiary
-                },
+                14.0,
+                if active { p.text } else { p.text_tertiary },
             ));
         }
         item = item
             .child(
                 text(title)
-                    .font(theme::body())
+                    .font(if active {
+                        theme::body_medium()
+                    } else {
+                        theme::body()
+                    })
                     .color(if active { p.text } else { p.text_secondary })
                     .truncate(),
             )
@@ -1448,7 +1480,7 @@ fn tab_bar(s: &Esploro, ui: &Ui) -> El {
                     .radius(4.0)
                     .hover_fill(p.selected)
                     .on_press(move |s: &mut Esploro, _tx: &mut Tx| s.close_tab(id))
-                    .child(icon_el(Icon::X, 9.0, p.text_tertiary)),
+                    .child(icon_el(Icon::X, 10.0, p.text_tertiary)),
             );
         bar = bar.child(item);
     }
@@ -1475,9 +1507,9 @@ fn status_bar(s: &Esploro, ui: &Ui) -> El {
     let mut bar = row()
         .key("statusbar")
         .w_full()
-        .h(22.0)
-        .px(10.0)
-        .gap(6.0)
+        .h(24.0)
+        .px(16.0)
+        .gap(8.0)
         .center_y()
         .fill(p.sidebar)
         .border_sides([ui.hair, 0.0, 0.0, 0.0], p.separator);
@@ -1486,12 +1518,18 @@ fn status_bar(s: &Esploro, ui: &Ui) -> El {
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
             .child(
                 text(session.label.clone())
+                    .help(session.label.clone())
+                    .shrink()
+                    .truncate()
                     .font(theme::label())
                     .color(p.text_secondary),
             )
             .child(text("/").font(theme::label()).color(p.text_tertiary))
             .child(
                 text(session.database.clone())
+                    .help(session.database.clone())
+                    .shrink()
+                    .truncate()
                     .font(theme::label())
                     .color(p.text_tertiary),
             );
@@ -1502,7 +1540,38 @@ fn status_bar(s: &Esploro, ui: &Ui) -> El {
                 .color(p.text_tertiary),
         );
     }
-    bar = bar.child(el().grow(1.0));
+    if let Some(toast) = &s.toast
+        && !toast.error
+    {
+        bar = bar.child(
+            row()
+                .key("toast-layer")
+                .grow(1.0)
+                .min_w(0.0)
+                .center()
+                .child(
+                    row()
+                        .key("toast")
+                        .role("status")
+                        .center_y()
+                        .gap(4.0)
+                        .shrink()
+                        .min_w(0.0)
+                        .help(toast.message.clone())
+                        .on_press(|s: &mut Esploro| s.toast = None)
+                        .child(icon_el(Icon::Check, 14.0, p.success))
+                        .child(
+                            text(toast.message.clone())
+                                .font(theme::label())
+                                .color(p.success)
+                                .shrink()
+                                .truncate(),
+                        ),
+                ),
+        );
+    } else {
+        bar = bar.child(el().grow(1.0));
+    }
     if let Some(tab) = s.tabs.get(s.active)
         && let Some(view) = tab.table()
         && let Some(data) = &view.data
@@ -1516,7 +1585,7 @@ fn status_bar(s: &Esploro, ui: &Ui) -> El {
             .child(
                 text(format!("{count} rows"))
                     .font(theme::label())
-                    .color(p.text_secondary),
+                    .color(p.text),
             )
             .child(
                 text(format!("{} ms", data.execution_ms))
@@ -1529,7 +1598,7 @@ fn status_bar(s: &Esploro, ui: &Ui) -> El {
 
 fn welcome(s: &Esploro, ui: &Ui) -> El {
     let p = ui.p;
-    let mut list = col().w_full().gap(4.0);
+    let mut list = col().w_full().gap(8.0);
 
     let demo = crate::demo::DemoDb::profile();
     list = list.child(welcome_connection(
@@ -1558,28 +1627,40 @@ fn welcome(s: &Esploro, ui: &Ui) -> El {
 
     let page = col()
         .key("welcome")
-        .w(360.0)
-        .gap(0.0)
-        .child(icon_el(Icon::Database, 30.0, p.text_tertiary))
-        .child(el().h(14.0))
-        .child(text("Esploro").font(theme::display()).color(p.text))
-        .child(el().h(6.0))
-        .child(
-            text("A fast SQL client for PostgreSQL, MySQL and MariaDB.")
-                .font(theme::body())
-                .color(p.text_secondary)
-                .wrap(),
-        )
-        .child(el().h(22.0))
-        .child(list)
-        .child(el().h(20.0))
+        .w(440.0)
+        .gap(20.0)
         .child(
             row()
                 .w_full()
+                .center_y()
                 .gap(12.0)
-                .justify_between()
                 .child(
-                    ghost_button(ui, "welcome-new-connection", "New Connection")
+                    el().size(44.0, 44.0)
+                        .center()
+                        .radius(10.0)
+                        .fill(p.text)
+                        .child(icon_el(Icon::Database, 26.0, p.bg)),
+                )
+                .child(
+                    col()
+                        .grow(1.0)
+                        .gap(4.0)
+                        .child(text("Esploro").font(theme::display()).color(p.text))
+                        .child(
+                            text("A fast SQL client for PostgreSQL, MySQL and MariaDB.")
+                                .font(theme::body())
+                                .color(p.text_secondary)
+                                .wrap(),
+                        ),
+                ),
+        )
+        .child(list)
+        .child(
+            row()
+                .w_full()
+                .gap(8.0)
+                .child(
+                    primary_button(ui, "welcome-new-connection", "New Connection")
                         .on_press(|s: &mut Esploro| s.open_connection_form(None)),
                 )
                 .child(ghost_button(ui, "welcome-settings", "Settings").on_press(
@@ -1597,7 +1678,9 @@ fn welcome(s: &Esploro, ui: &Ui) -> El {
         .scroll(rune::ScrollSpec::default())
         .items_center()
         .pt(96.0)
+        .pb(24.0)
         .child(page)
+        .scroll_bar(&ui.kit)
 }
 
 fn welcome_connection(
@@ -1616,23 +1699,25 @@ fn welcome_connection(
         .press_on_return()
         .cursor(Cursor::Pointer)
         .w_full()
-        .min_h(44.0)
-        .px(10.0)
-        .py(7.0)
-        .gap(10.0)
+        .padding(12.0)
+        .gap(12.0)
         .center_y()
-        .radius(8.0)
+        .radius(10.0)
+        .border(1.0, p.separator)
         .hover_fill(p.hover)
         .on_press(move |s: &mut Esploro| s.connect_profile(id.clone()))
         .child(
-            el().size(28.0, 28.0)
+            el().size(32.0, 32.0)
                 .center()
                 .radius(6.0)
-                .fill(p.inset)
-                .border(1.0, p.separator)
+                .fill(if is_demo {
+                    p.success.alpha(0.10)
+                } else {
+                    p.inset
+                })
                 .child(icon_el(
                     Icon::Database,
-                    15.0,
+                    18.0,
                     if is_demo { p.success } else { p.text_secondary },
                 )),
         )
@@ -1640,21 +1725,21 @@ fn welcome_connection(
             col()
                 .grow(1.0)
                 .shrink()
-                .gap(1.0)
+                .gap(4.0)
                 .child(
                     text(profile.display_name.clone())
-                        .font(theme::body())
+                        .font(theme::row_title())
                         .color(p.text)
                         .truncate(),
                 )
                 .child(
                     text(meta.to_string())
-                        .font(theme::label())
+                        .font(theme::body_small())
                         .color(p.text_tertiary)
                         .truncate(),
                 ),
         )
-        .child(icon_el(Icon::ChevronRight, 12.0, p.text_tertiary))
+        .child(icon_el(Icon::ChevronRight, 16.0, p.text_tertiary))
 }
 
 fn overlays(s: &Esploro, ui: &Ui) -> El {
@@ -1672,9 +1757,9 @@ fn overlays(s: &Esploro, ui: &Ui) -> El {
     if s.palette.is_some() {
         layer = layer.child(palette_modal(s, ui));
     }
-    if let Some(toast) = &s.toast {
-        let fill = if toast.error { p.danger } else { p.bg };
-        let ink = if toast.error { Color::WHITE } else { p.text };
+    if let Some(toast) = &s.toast
+        && toast.error
+    {
         let message = toast.message.clone();
         layer = layer.child(
             col()
@@ -1682,7 +1767,7 @@ fn overlays(s: &Esploro, ui: &Ui) -> El {
                 .absolute(0.0, 0.0)
                 .w_full()
                 .h_full()
-                .padding(24.0)
+                .pb(80.0)
                 .justify_end()
                 .items_center()
                 .hover_passes_below()
@@ -1693,10 +1778,21 @@ fn overlays(s: &Esploro, ui: &Ui) -> El {
                         .px(12.0)
                         .py(8.0)
                         .radius(8.0)
-                        .fill(fill)
+                        .gap(8.0)
+                        .center_y()
+                        .max_w(480.0)
+                        .fill(p.bg)
                         .border(1.0, p.separator)
+                        .shadow(4.0, 12.0, Color::BLACK.alpha(0.12))
                         .on_press(|s: &mut Esploro| s.toast = None)
-                        .child(text(message).font(theme::body()).color(ink)),
+                        .child(icon_el(Icon::X, 16.0, p.danger))
+                        .child(
+                            text(message)
+                                .font(theme::body())
+                                .color(p.text)
+                                .shrink()
+                                .wrap(),
+                        ),
                 ),
         );
     }
@@ -1899,11 +1995,7 @@ fn palette_modal(s: &Esploro, ui: &Ui) -> El {
     for (position, index) in indices.iter().copied().enumerate() {
         let command = &COMMANDS[index];
         let selected = position == pick;
-        let (ink, sub) = if selected {
-            (p.inverse, p.inverse.alpha(0.78))
-        } else {
-            (p.text, p.text_tertiary)
-        };
+        let sub = p.text_secondary;
         let mut item = row()
             .key(format!("palette-cmd-{index}"))
             .role("button")
@@ -1913,16 +2005,16 @@ fn palette_modal(s: &Esploro, ui: &Ui) -> El {
             .cursor(Cursor::Pointer)
             .w_full()
             .h(32.0)
-            .px(9.0)
-            .gap(9.0)
+            .px(8.0)
+            .gap(8.0)
             .center_y()
-            .radius(7.0)
+            .radius(6.0)
             .fill(if selected {
-                p.accent
+                p.accent_subtle
             } else {
                 Color::TRANSPARENT
             })
-            .hover_fill(if selected { p.accent } else { p.hover })
+            .hover_fill(if selected { p.accent_subtle } else { p.hover })
             .on_press(move |s: &mut Esploro, tx: &mut Tx| {
                 s.palette = None;
                 (COMMANDS[index].run)(s);
@@ -1931,25 +2023,24 @@ fn palette_modal(s: &Esploro, ui: &Ui) -> El {
             .child(icon_el(
                 command.icon,
                 14.0,
-                if selected {
-                    p.inverse
-                } else {
-                    p.text_secondary
-                },
+                if selected { p.accent } else { p.text_secondary },
             ))
             .child(
                 text(command.label)
                     .font(theme::body())
-                    .color(ink)
+                    .color(p.text)
                     .grow(1.0)
                     .truncate(),
             )
             .child(text(command.detail).font(theme::label()).color(sub));
         if !command.shortcut.is_empty() {
             item = item.child(
-                text(command.shortcut)
-                    .font(theme::mono_medium(11.0))
-                    .color(sub),
+                el().h(20.0)
+                    .px(6.0)
+                    .center()
+                    .radius(4.0)
+                    .fill(if selected { p.bg } else { p.control })
+                    .child(text(command.shortcut).font(theme::label()).color(sub)),
             );
         }
         list = list.child(item);

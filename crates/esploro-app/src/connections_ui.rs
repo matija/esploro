@@ -30,12 +30,12 @@ fn field(
                 .placeholder(placeholder.to_string(), p.text_tertiary)
                 .align_y(Align::Center)
                 .color(p.text)
-                .h(30.0)
+                .h(32.0)
                 .px(8.0)
                 .radius(6.0)
-                .fill(p.control)
-                .border(1.0, Color::TRANSPARENT)
-                .focus_border(p.accent.alpha(0.5))
+                .fill(p.bg)
+                .border(1.0, p.border_strong)
+                .focus_border(p.accent)
                 .on_edit(on_edit),
         )
 }
@@ -52,11 +52,21 @@ fn segment(ui: &Ui, key: &str, label: &str, active: bool) -> El {
         .h(28.0)
         .px(14.0)
         .center()
-        .fill(if active { p.accent } else { Color::TRANSPARENT })
+        .radius(6.0)
+        .fill(if active { p.bg } else { Color::TRANSPARENT })
+        .border(
+            1.0,
+            if active {
+                p.separator
+            } else {
+                Color::TRANSPARENT
+            },
+        )
+        .hover_fill(if active { p.bg } else { p.hover })
         .child(
             text(label.to_string())
                 .font(theme::label())
-                .color(if active { p.inverse } else { p.text_secondary }),
+                .color(if active { p.text } else { p.text_secondary }),
         )
 }
 
@@ -141,10 +151,9 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
     let driver_postgres = form.driver == DbDriver::Postgres;
     let driver_mysql = form.driver == DbDriver::Mysql;
     let driver_row = row()
-        .gap(0.0)
-        .radius(6.0)
-        .border(1.0, p.separator)
-        .clip_soft(0.0)
+        .padding(2.0)
+        .radius(8.0)
+        .fill(p.control)
         .child(
             segment(ui, "driver-postgres", "PostgreSQL", driver_postgres).on_press(
                 |s: &mut Esploro| {
@@ -177,6 +186,8 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         .key("conn-form-body")
         .w_full()
         .gap(12.0)
+        .min_h(0.0)
+        .shrink()
         .scroll(rune::ScrollSpec::default())
         .padding(20.0)
         .child(name)
@@ -193,7 +204,7 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         )
         .child(
             row()
-                .gap(10.0)
+                .gap(12.0)
                 .w_full()
                 .child(col().grow(2.0).shrink().child(host))
                 .child(col().w(96.0).shrink().child(port)),
@@ -201,7 +212,7 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         .child(socket)
         .child(
             row()
-                .gap(10.0)
+                .gap(12.0)
                 .w_full()
                 .child(col().grow(1.0).shrink().child(database))
                 .child(col().grow(1.0).shrink().child(username)),
@@ -209,7 +220,7 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         .child(password)
         .child(
             row()
-                .gap(10.0)
+                .gap(12.0)
                 .w_full()
                 .child(
                     col()
@@ -228,7 +239,7 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
                                 .press_on_return()
                                 .cursor(Cursor::Pointer)
                                 .w_full()
-                                .h(30.0)
+                                .h(32.0)
                                 .px(10.0)
                                 .center_y()
                                 .justify_between()
@@ -295,7 +306,7 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         .gap(8.0)
         .center_y()
         .px(20.0)
-        .py(14.0)
+        .py(12.0)
         .border_sides([1.0, 0.0, 0.0, 0.0], p.separator)
         .child(
             ghost_button(
@@ -338,8 +349,8 @@ pub fn form_modal(s: &Esploro, ui: &Ui) -> El {
         .key("conn-form-card")
         .role("dialog")
         .label(title)
-        .w(480.0)
-        .max_h(660.0)
+        .w(496.0)
+        .max_h_frac(0.96)
         .radius(12.0)
         .fill(p.bg)
         .border(1.0, p.separator)

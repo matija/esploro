@@ -4,10 +4,7 @@ A SQL client for Mac. Browse and edit PostgreSQL, MySQL, and MariaDB databases, 
 
 [Download for Mac](https://github.com/matija/esploro/releases) · [Website](https://esploro.app) · [Issues](https://github.com/matija/esploro/issues)
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="assets/readme/table-browser-dark.png">
-  <img alt="Esploro browsing orders in Atelier Demo, with the shop schema and order statuses visible" src="assets/readme/table-browser.png">
-</picture>
+![Esploro browsing shop.customers in Atelier Demo with a full_name filter in the WHERE field](assets/readme/table-browser.png)
 
 ## Features
 

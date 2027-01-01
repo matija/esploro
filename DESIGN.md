@@ -19,35 +19,25 @@ The design explicitly rejects the pgAdmin/DBeaver school of enterprise clutter (
 
 Palette values live in `crates/esploro-app/src/theme.rs`; every view consumes the palette and `rune-kit` `Kit` tokens instead of raw hex values.
 
-### Primary
-- **Action Blue** (`#2563eb` light / `#60a5fa` dark): primary buttons, current selection, focus rings, running state, filtered/sorted indicators. Used on well under 10% of any screen.
-- **Action Hover** (`#1d4ed8` / `#93c5fd`) and **Blue Tint** (`#dbeafe` / `#1e3a5f`) for hover states and chip/badge tints.
+### Surfaces and text
 
-### Secondary — syntax palette
-The syntax palette carries meaning in tree icons, type badges, column coloring, enum chips, and the SQL editor:
-- **Keyword Violet** (`#7c3aed`): SQL keywords, schemas, foreign keys
-- **Type Amber** (`#b45309`): type names, timestamps, dates
-- **String Green** (`#15803d`): strings, text columns, tables
-- **Number Cyan** (`#0891b2`): numeric columns, views, JSON
-- **Enum Orange** (`#ea580c`): enums, custom types, sequences
+| Token | Light | Dark | Use |
+| --- | --- | --- | --- |
+| Content | `#ffffff` | `#1b1c20` | Workspace and title bar |
+| Sidebar | `#f8f8fb` | `#16171b` | Navigation and status bar |
+| Inset | `#f7f8fa` | `#22242a` | Grid header and gutter |
+| Control | `#f0f2f6` | `#2a2d34` | Search field and active tab |
+| Separator | `#dfe2e8` | `#393b42` | Panel boundaries |
+| Subtle border | `#eceef2` | `#303239` | Grid rows |
+| Text | `#18191d` | `#f0f1f5` | Primary content |
+| Secondary | `#515662` | `#bdc2cd` | Supporting labels |
+| Tertiary | `#5e6572` | `#a0a7b6` | Row numbers, counts and hints |
 
-### Tertiary — semantic state
-**Success Green** (`#16a34a`), **Warning Amber** (`#d97706`, also "modified cell" and primary-key gold), **Destructive Red** (`#dc2626`). Dark theme uses the -400 equivalents.
+### Actions and data
 
-### Neutral
-Two layers separate chrome from workspace:
-- **Content** (`#ffffff` light / `#1c1c1e` dark)
-- **Sidebar** (`#f5f5f7` light / `#161618` dark)
-- **Hover → Selected** (`#f0efed` → `#e4e2df` light; `#252527` → `#323234` dark)
-- **Ink** (`#1b1b1f`), **Secondary** (`#6b7280`), **Tertiary** (`#9ca3af`); never pure black.
-- **Separators** (`#d4d2ce`) and **border strong** (`#bab8b4`) as hairlines.
+Use blue (`#2256db` light, `#81afff` dark) for the primary action, keyboard focus, and selection. Use the lighter selection surface for the active database object and command palette choice. Secondary toolbar actions use neutral icons or text.
 
-### Named rules
-**The Contract Rule.** Components consume palette tokens, never raw hex values.
-
-**The Data-Owns-Color Rule.** Chrome is neutral; saturation belongs to meaning: syntax highlighting, type badges, enum chips, state indicators.
-
-**The Tint Formula.** Colored chips and selection tints use alpha fills of their hue (roughly 12–18% background, 28% border, full-strength text), never solid decorative fills.
+Use the syntax palette for SQL, object types, and data. Type and enum badges use the foreground color over a 10% tint with a 4px radius. Show the literal enum value. Keep the text of every status visible alongside its color.
 
 ## 3. Typography
 
@@ -72,11 +62,11 @@ macOS uses system sans and mono families (`system-ui`, `ui-monospace`) so the ap
 
 ## 5. Components and native patterns
 
-- **Shell**: 44px title bar under a transparent macOS title bar with traffic lights centered in the sidebar header; 260px sidebar; 34px tab strip; 22px status bar.
-- **Toolbar controls**: borderless filled fields and quiet icon buttons with hover/press fills; primary actions use accent fill with a subtle press scale.
+- **Shell** uses a 48px title bar, a 260px sidebar, a 40px tab strip, and a 24px status bar. Place the session beside the sidebar and keep search and actions on the right. Show success messages in the status bar so grid controls remain accessible.
+- **Toolbar controls** use filled fields and quiet icon buttons with hover and press feedback. Table, query, and role toolbars share a 48px height and 16px side padding.
 - **Sidebar**: live search filtering connections, schema objects, and saved queries; selected rows use accent alpha tint rather than opaque gray; active tree rows match the open table.
-- **Tabs**: active tab joins the content surface; inactive tabs sit on the sidebar surface. Right-click closes a tab or others.
-- **Data grid**: dense 26px rows, 28px header, tabular numerals, sticky header and gutter, type badges, enum chips, NULL/boolean/number coloring, row selection with Shift range and Cmd toggle plus a selection action bar for multi-row delete, selection ring, inline editor, context menu for copy/delete.
+- **Tabs** use a neutral fill and medium weight for the active tab. The strip scrolls horizontally. Right-click closes a tab or others.
+- **Data grid** uses dense 26px rows, a 32px header, right-aligned numeric values with tabular digits, sticky header and gutter, type badges, enum chips, NULL/boolean/number coloring, row selection with Shift range and Cmd toggle plus a selection action bar for multi-row delete, selection ring, inline editor, context menu for copy/delete.
 - **WHERE bar**: SQL-highlighted single-line editor with operator badges, column/operator/keyword completion, and normalization on apply.
 - **Query editor**: SQL syntax highlighting, line numbers, active line, word wrap, save/save-as, run, virtualized result grids.
 - **Context menus**: native popup menus with SF Symbols where available, panel fill, consistent padding and separators.

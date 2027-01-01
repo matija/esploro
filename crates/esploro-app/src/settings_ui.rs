@@ -1,6 +1,6 @@
 use crate::icons::{Icon, icon_el};
 use crate::theme;
-use crate::ui::{Ui, button, ghost_button, primary_button, selected_fill};
+use crate::ui::{Ui, button, ghost_button, primary_button};
 use crate::{Confirm, ConfirmAction, Esploro, SettingsSection};
 use esploro_core::license::LicenseTier;
 use esploro_core::mcp::activity::ActivityStatus;
@@ -40,7 +40,7 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
     let p = ui.p;
     let mut nav = col()
         .key("settings-nav")
-        .w(200.0)
+        .w(184.0)
         .h_full()
         .padding(12.0)
         .gap(2.0)
@@ -60,7 +60,7 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
         }
         nav = nav.child(
             text(group)
-                .font(TextStyle::new(11.0, 600.0))
+                .font(theme::label())
                 .color(p.text_tertiary)
                 .px(8.0)
                 .pb(4.0),
@@ -77,13 +77,13 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
                     .focus_on_press()
                     .cursor(Cursor::Pointer)
                     .w_full()
-                    .h(30.0)
+                    .h(32.0)
                     .px(8.0)
                     .gap(8.0)
                     .center_y()
                     .radius(7.0)
                     .fill(if active {
-                        selected_fill(p)
+                        p.selected
                     } else {
                         Color::TRANSPARENT
                     })
@@ -91,14 +91,18 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
                     .on_press(move |s: &mut Esploro| s.settings_section = section)
                     .child(icon_el(
                         icon,
-                        13.0,
-                        if active { p.accent } else { p.text_secondary },
+                        16.0,
+                        if active { p.text } else { p.text_secondary },
                     ))
-                    .child(text(label).font(theme::body()).color(if active {
-                        p.text
-                    } else {
-                        p.text_secondary
-                    })),
+                    .child(
+                        text(label)
+                            .font(if active {
+                                theme::body_medium()
+                            } else {
+                                theme::body()
+                            })
+                            .color(if active { p.text } else { p.text_secondary }),
+                    ),
             );
         }
     }
@@ -117,7 +121,8 @@ pub fn view(s: &Esploro, ui: &Ui, _cx: &mut Cx<Esploro>) -> El {
         .grow(1.0)
         .min_w(0.0)
         .h_full()
-        .padding(32.0)
+        .padding(24.0)
+        .fill(p.bg)
         .scroll(rune::ScrollSpec {
             stick_bottom: false,
         })
@@ -146,7 +151,7 @@ fn content_col() -> El {
         .key("settings-content")
         .w_full()
         .max_w(660.0)
-        .gap(18.0)
+        .gap(16.0)
 }
 
 fn header(ui: &Ui, title: &str, detail: &str) -> El {
@@ -178,7 +183,7 @@ fn card(ui: &Ui, rows: Vec<El>) -> El {
             body = body.child(
                 row()
                     .w_full()
-                    .px(14.0)
+                    .px(16.0)
                     .child(el().w_full().h(ui.hair).fill(p.separator)),
             );
         }
@@ -199,7 +204,7 @@ fn setting_row(ui: &Ui, title: &str, detail: &str, control: El) -> El {
         .grow(1.0)
         .min_w(0.0)
         .gap(2.0)
-        .child(text(title).font(theme::body()).color(p.text));
+        .child(text(title).font(theme::body_medium()).color(p.text).wrap());
     if !detail.is_empty() {
         labels = labels.child(
             text(detail)
@@ -211,9 +216,9 @@ fn setting_row(ui: &Ui, title: &str, detail: &str, control: El) -> El {
     row()
         .w_full()
         .min_h(46.0)
-        .px(14.0)
-        .py(9.0)
-        .gap(14.0)
+        .px(16.0)
+        .py(12.0)
+        .gap(12.0)
         .center_y()
         .child(labels)
         .child(control)
@@ -229,9 +234,9 @@ fn info_row(ui: &Ui, label: &str, value: &str, mono: bool) -> El {
     row()
         .w_full()
         .min_h(38.0)
-        .px(14.0)
+        .px(16.0)
         .py(8.0)
-        .gap(14.0)
+        .gap(12.0)
         .items_center()
         .child(
             text(label)
@@ -575,8 +580,10 @@ fn mcp(s: &Esploro, ui: &Ui) -> El {
         sections.push(card(
             ui,
             vec![
-                row().w_full().px(14.0).py(14.0).child(
+                row().w_full().px(16.0).py(16.0).child(
                     text("Save a connection first. Grants appear here once a profile exists.")
+                        .grow(1.0)
+                        .min_w(0.0)
                         .font(theme::body_small())
                         .color(p.text_secondary)
                         .wrap(),
@@ -594,7 +601,7 @@ fn mcp(s: &Esploro, ui: &Ui) -> El {
                     .key(format!("mcp-grant-{}", profile.id))
                     .w_full()
                     .min_h(42.0)
-                    .px(14.0)
+                    .px(16.0)
                     .py(8.0)
                     .gap(10.0)
                     .center_y()
@@ -627,8 +634,8 @@ fn mcp(s: &Esploro, ui: &Ui) -> El {
         sections.push(card(ui, rows));
     }
     let actions = row()
-        .w_full()
-        .px(14.0)
+        .w_full().flex_wrap()
+        .px(16.0)
         .py(10.0)
         .gap(8.0)
         .center_y()
@@ -768,17 +775,24 @@ fn mcp_activity(s: &Esploro, ui: &Ui) -> El {
         let mut item = col()
             .key(format!("mcp-attempt-{}", attempt.id))
             .w_full()
-            .gap(5.0)
+            .gap(6.0)
             .padding(12.0)
-            .radius(9.0)
+            .radius(10.0)
             .fill(p.bg)
             .border(1.0, p.separator)
             .child(
                 row()
-                    .gap(7.0)
+                    .gap(8.0)
                     .center_y()
-                    .child(el().size(6.0, 6.0).radius(3.0).fill(status_color))
-                    .child(text(status_label).font(theme::label()).color(status_color))
+                    .child(
+                        text(status_label)
+                            .font(theme::label())
+                            .color(status_color)
+                            .px(6.0)
+                            .py(4.0)
+                            .radius(4.0)
+                            .fill(status_color.alpha(0.10)),
+                    )
                     .child(
                         text(format!(
                             "{}{}{}",
@@ -840,7 +854,7 @@ fn license(s: &Esploro, ui: &Ui) -> El {
         )];
         if status.revalidation_required {
             rows.push(
-                row().w_full().px(14.0).py(10.0).child(
+                row().w_full().px(16.0).py(10.0).child(
                     text("Reconnect online to refresh your commercial license.")
                         .font(theme::body_small())
                         .color(p.warning)
@@ -879,7 +893,7 @@ fn license(s: &Esploro, ui: &Ui) -> El {
         content = content.child(card(
             ui,
             vec![
-                row().w_full().px(14.0).py(14.0).child(
+                row().w_full().px(16.0).py(16.0).child(
                     text("Loading license status…")
                         .font(theme::body_small())
                         .color(p.text_secondary),
@@ -909,7 +923,7 @@ fn license(s: &Esploro, ui: &Ui) -> El {
         vec![
             row()
                 .w_full()
-                .px(14.0)
+                .px(16.0)
                 .py(10.0)
                 .gap(8.0)
                 .center_y()
@@ -920,7 +934,7 @@ fn license(s: &Esploro, ui: &Ui) -> El {
                 ),
             row()
                 .w_full()
-                .px(14.0)
+                .px(16.0)
                 .py(10.0)
                 .gap(8.0)
                 .center_y()
@@ -982,7 +996,7 @@ fn about(s: &Esploro, ui: &Ui) -> El {
             vec![
                 row()
                     .w_full()
-                    .px(14.0)
+                    .px(16.0)
                     .py(10.0)
                     .gap(8.0)
                     .center_y()

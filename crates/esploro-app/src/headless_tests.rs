@@ -145,6 +145,52 @@ fn query_scene_renders_result_and_run_without_session_warns() {
 }
 
 #[test]
+fn query_results_start_below_the_editor_in_the_scroll_view() {
+    let (mut rt, _dir) = temp_app();
+    rt.update(|s, tx| {
+        crate::scene_query(s);
+        tx.instant();
+    });
+    for size in [(900.0, 600.0), (1440.0, 900.0)] {
+        rt.set_viewport(size, 2.0);
+        rt.frame(0.0);
+        let elements = rt.elements();
+        let find = |key: &str| {
+            elements
+                .iter()
+                .find(|el| el.key.as_deref() == Some(key))
+                .unwrap()
+        };
+        let editor = find("query-editor-2");
+        let results = find("query-results-2");
+        let table = find("result-table-wrap-2-0");
+        assert!(table.path.starts_with(&results.path));
+        assert_eq!(editor.rect[1] + editor.rect[3], results.rect[1]);
+        assert!(table.rect[1] + table.rect[3] <= results.rect[1] + results.rect[3]);
+    }
+}
+
+#[test]
+fn connection_feedback_leaves_the_table_actions_accessible() {
+    let (mut rt, _dir) = temp_app();
+    rt.set_viewport((900.0, 600.0), 2.0);
+    rt.update(|s, tx| {
+        crate::scene_demo_table(s);
+        tx.instant();
+    });
+    rt.frame(0.0);
+    let id = rt.state.active_table_id().unwrap();
+    let (_, toast_y) = rt.find("toast").unwrap();
+    let (x, y) = rt.find(&format!("table-copy-json-{id}")).unwrap();
+    assert!(x < 900.0 && y < toast_y);
+    click(&mut rt, &format!("table-copy-json-{id}"));
+    assert_eq!(
+        rt.state.toast.as_ref().unwrap().message,
+        "Row copied as JSON"
+    );
+}
+
+#[test]
 fn delete_connection_asks_for_confirmation() {
     let (mut rt, _dir) = temp_app();
     let mut profile = esploro_core::ConnectionProfile {
@@ -338,6 +384,16 @@ fn demo_roles_list_and_select() {
         tx.instant();
     });
     rt.frame(1.0 / 60.0);
+    let elements = rt.elements();
+    let list = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some(&format!("roles-list-{roles_tab}")))
+        .unwrap();
+    let owner = elements
+        .iter()
+        .find(|e| e.key.as_deref() == Some("role-app_owner"))
+        .unwrap();
+    assert!(owner.path.starts_with(&list.path));
     let roles = rt
         .state
         .tabs

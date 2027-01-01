@@ -27,26 +27,28 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         return col();
     };
 
-    let mut toolbar = row()
-        .key(format!("table-toolbar-{tab_id}"))
-        .w_full()
-        .h(42.0)
-        .px(12.0)
-        .gap(8.0)
-        .center_y()
-        .fill(p.bg)
-        .border_sides([0.0, 0.0, 1.0, 0.0], p.separator)
-        .child(icon_el(Icon::Table, 14.0, p.string))
+    let mut toolbar = crate::ui::workspace_toolbar(ui, format!("table-toolbar-{tab_id}"))
+        .child(icon_el(Icon::Table, 16.0, p.text_secondary))
         .child(
             row()
                 .gap(0.0)
+                .shrink()
+                .min_w(0.0)
                 .center_y()
                 .child(
                     text(format!("{}.", view.schema))
+                        .shrink()
+                        .truncate()
                         .font(theme::body())
                         .color(p.text_secondary),
                 )
-                .child(text(view.table.clone()).font(theme::title()).color(p.text)),
+                .child(
+                    text(view.table.clone())
+                        .shrink()
+                        .truncate()
+                        .font(theme::title())
+                        .color(p.text),
+                ),
         );
 
     let where_highlights: Vec<TextHighlight> =
@@ -62,7 +64,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             })
             .collect();
     let where_line_px = theme::mono_data(12.0).line_px();
-    let where_pad_y = ((28.0 - where_line_px) / 2.0).max(0.0);
+    let where_pad_y = ((32.0 - where_line_px) / 2.0).max(0.0);
     let where_editor = CodeEditor::new(&view.where_input)
         .key(format!("table-where-{tab_id}"))
         .label("Filter with WHERE")
@@ -78,7 +80,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
         .auto_close_pairs(true)
         .placeholder("WHERE …")
         .padding(6.0, where_pad_y)
-        .height(28.0)
+        .height(32.0)
         .plain()
         .text_highlights(where_highlights)
         .on_edit(move |s: &mut Esploro| &mut table_for_mut(s, tab_id).unwrap().where_input)
@@ -118,41 +120,26 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
     let where_input = row()
         .key(format!("table-where-shell-{tab_id}"))
         .grow(1.0)
-        .min_w(180.0)
-        .max_w(420.0)
-        .h(28.0)
+        .min_w(160.0)
+        .max_w(480.0)
+        .h(32.0)
         .items_center()
-        .px(3.0)
+        .px(6.0)
         .radius(8.0)
         .fill(p.control)
         .border(
             1.0,
             if view.where_focused {
-                p.accent.alpha(0.5)
+                p.accent
             } else {
                 Color::TRANSPARENT
             },
         )
         .child(where_editor.grow(1.0).min_w(0.0));
 
-    let run_button = el()
-        .key(format!("table-apply-where-{tab_id}"))
-        .role("button")
+    let run_button = crate::ui::run_button(ui, format!("table-apply-where-{tab_id}"), false)
         .label("Apply WHERE and run query")
-        .focusable(true)
-        .press_on_return()
-        .cursor(rune::Cursor::Pointer)
-        .h(28.0)
-        .px(10.0)
-        .gap(5.0)
-        .center_y()
-        .radius(7.0)
-        .fill(p.success.alpha(0.16))
-        .hover_fill(p.success.alpha(0.24))
-        .press_scale(0.97)
-        .on_press(move |s: &mut Esploro| s.apply_table_where(tab_id))
-        .child(icon_el(Icon::Play, 11.0, p.success))
-        .child(text("Run").font(theme::label()).color(p.success));
+        .on_press(move |s: &mut Esploro| s.apply_table_where(tab_id));
 
     toolbar = toolbar
         .child(where_input)
@@ -172,6 +159,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             .child(el().size(6.0, 6.0).radius(3.0).fill(p.success))
             .child(
                 text(session.label.clone())
+                    .help(session.label.clone())
+                    .shrink()
+                    .truncate()
                     .font(theme::label())
                     .color(p.text_secondary),
             );
@@ -199,7 +189,7 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             row()
                 .w_full()
                 .px(12.0)
-                .py(5.0)
+                .py(6.0)
                 .gap(6.0)
                 .center_y()
                 .fill(p.accent.alpha(0.06))
@@ -208,9 +198,9 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                     row()
                         .h(22.0)
                         .px(8.0)
-                        .gap(5.0)
+                        .gap(6.0)
                         .center_y()
-                        .radius(11.0)
+                        .radius(4.0)
                         .fill(p.accent.alpha(0.12))
                         .child(text("WHERE").font(theme::label()).color(p.accent))
                         .child(
@@ -292,12 +282,13 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
             let mut footer = row()
                 .key(format!("table-footer-{tab_id}"))
                 .w_full()
-                .h(32.0)
-                .px(12.0)
-                .gap(8.0)
+                .h(36.0)
+                .px(16.0)
+                .gap(4.0)
+                .scroll_x()
                 .center_y()
                 .fill(p.bg)
-                .border_sides([1.0, 0.0, 0.0, 0.0], p.separator)
+                .border_sides([ui.hair, 0.0, 0.0, 0.0], p.separator)
                 .child(
                     text(format!(
                         "Showing {}–{} of {} rows · {} ms",
@@ -369,6 +360,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .center_y()
                         .radius(5.0)
                         .hover_fill(p.hover)
+                        .disabled(view.page == 0)
+                        .opacity(if view.page == 0 { 0.65 } else { 1.0 })
                         .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, false))
                         .child(icon_el(Icon::ChevronLeft, 10.0, p.text_tertiary))
                         .child(text("Prev").font(theme::label()).color(p.text_secondary)),
@@ -387,6 +380,8 @@ pub fn view(s: &Esploro, ui: &Ui, tab_id: u64, _cx: &mut Cx<Esploro>) -> El {
                         .center_y()
                         .radius(5.0)
                         .hover_fill(p.hover)
+                        .disabled(!data.has_more)
+                        .opacity(if data.has_more { 1.0 } else { 0.65 })
                         .on_press(move |s: &mut Esploro| s.set_table_page(tab_id, true))
                         .child(text("Next").font(theme::label()).color(p.text_secondary))
                         .child(icon_el(Icon::ChevronRight, 10.0, p.text_tertiary)),
@@ -627,11 +622,8 @@ pub fn where_assist(s: &Esploro, ui: &Ui) -> Option<El> {
         .enumerate()
         .map(|(index, item)| {
             let selected = index == pick;
-            let (ink, sub) = if selected {
-                (p.inverse, p.inverse.alpha(0.75))
-            } else {
-                (p.text, p.text_tertiary)
-            };
+            let ink = p.text;
+            let sub = p.text_secondary;
             let glyph = match item.kind {
                 SuggestKind::Column => Icon::Column,
                 SuggestKind::Operator => Icon::Filter,
@@ -649,11 +641,11 @@ pub fn where_assist(s: &Esploro, ui: &Ui) -> Option<El> {
                 .center_y()
                 .radius(6.0)
                 .fill(if selected {
-                    p.accent
+                    p.accent_subtle
                 } else {
                     Color::TRANSPARENT
                 })
-                .hover_fill(if selected { p.accent } else { p.hover })
+                .hover_fill(if selected { p.accent_subtle } else { p.hover })
                 .cursor(rune::Cursor::Pointer)
                 .press_on_down()
                 .on_press(move |s: &mut Esploro, tx: &mut Tx| {
@@ -689,11 +681,7 @@ pub fn where_assist(s: &Esploro, ui: &Ui) -> Option<El> {
                 .child(icon_el(
                     glyph,
                     11.0,
-                    if selected {
-                        p.inverse
-                    } else {
-                        p.text_secondary
-                    },
+                    if selected { p.accent } else { p.text_secondary },
                 ))
                 .child(
                     text(item.label.clone())
